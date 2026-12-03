@@ -24,6 +24,8 @@ async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
     throw new Error(message || `API request failed with ${response.status}`);
   }
 
+  // A successful change tells the open screens at once, so they show it without waiting.
+  if (options?.method && options.method !== 'GET') window.dispatchEvent(new Event('data-changed'));
   return response.status === 204 ? (undefined as T) : response.json();
 }
 import { Login } from './components/Login';
@@ -72,13 +74,12 @@ const App: React.FC = () => {
   // After a duplicate: reload the list, then open the copy for editing.
   const [openAfterReload, setOpenAfterReload] = useState<string | null>(null);
   useEffect(() => {
-    const onChanged = (event: Event) => {
-      const openId = (event as CustomEvent<{ openId?: string }>).detail?.openId ?? null;
+    const onOpen = (event: Event) => {
+      const openId = (event as CustomEvent<{ openId?: string }>).detail?.openId;
       if (openId) setOpenAfterReload(openId);
-      void reloadInventory();
     };
-    window.addEventListener('inventory-changed', onChanged);
-    return () => window.removeEventListener('inventory-changed', onChanged);
+    window.addEventListener('inventory-changed', onOpen);
+    return () => window.removeEventListener('inventory-changed', onOpen);
   }, []);
   useEffect(() => {
     if (!openAfterReload) return;
@@ -581,7 +582,6 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
       body: JSON.stringify({ ...item, createdBy: currentUser }),
     });
     setInventory(prev => [...prev, savedItem]);
-    void loadSummary().catch(() => undefined);
     return savedItem;
   };
 
@@ -592,7 +592,6 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
       body: JSON.stringify({ ...data, updatedBy: currentUser }),
     });
     setInventory(prev => prev.map(i => i.id === id ? savedItem : i));
-    void loadSummary().catch(() => undefined);
   };
 
   const deleteItem = async (id: string) => {
@@ -608,7 +607,6 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
       return;
     }
     setInventory(prev => prev.filter(i => i.id !== id));
-    void loadSummary().catch(() => undefined);
   };
 
   // An item's Item ID changed: update the screen at once, then reload the data in the background.
@@ -616,7 +614,6 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
     setInventory(prev => prev.map(i => (i.id === oldId ? { ...i, id: newId } : i)));
     setMovements(prev => prev.map(m => (m.itemId === oldId ? { ...m, itemId: newId } : m)));
     setStockCardItemId(newId);
-    void Promise.all([reloadInventory(), reloadMovements()]);
     window.dispatchEvent(new Event('supplier-links-changed'));
   };
 
@@ -632,7 +629,6 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
       body: JSON.stringify(movement),
     });
     setMovements(prev => (prev.some(m => m.id === savedMovement.id) ? prev : [...prev, savedMovement]));
-    await reloadInventory();
   };
 
   const bulkUpdateInventory = async (newInventory: Item[]) => {
@@ -647,7 +643,6 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
         body: JSON.stringify(item),
       }),
     ));
-    await reloadInventory();
     const failed = results.filter(result => result.status === 'rejected').length;
     if (failed > 0) {
       const message = `${failed} item(s) were changed by someone else while you were working. The latest data is now shown; please check the warehouse map and try again.`;
@@ -699,7 +694,6 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
             }. Use Stock in to receive it.`,
           );
         }
-        await reloadInventory();
       }
     }
     setIsItemModalOpen(false);
@@ -713,7 +707,25 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
     }
   };
 
-  // Live updates: when anyone saves a change, this browser reloads its data and tells the open screens.
+  // Any change reloads the lists once, a moment after it is saved.
+  useEffect(() => {
+    if (!user) return;
+    let timer: number | null = null;
+    const reload = () => {
+      if (timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        void reloadAll().catch(() => undefined);
+      }, 50);
+    };
+    window.addEventListener('data-changed', reload);
+    return () => {
+      window.removeEventListener('data-changed', reload);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [user]);
+
+  // Live updates: when anyone saves a change, the change is sent to this browser.
   useEffect(() => {
     if (!user || typeof EventSource === 'undefined') return;
     let timer: number | null = null;
@@ -723,7 +735,6 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
       if (timer !== null) return;
       timer = window.setTimeout(() => {
         timer = null;
-        void reloadAll().catch(() => undefined);
         window.dispatchEvent(new CustomEvent('data-changed'));
       }, 300);
     });

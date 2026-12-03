@@ -54,10 +54,6 @@ export const askText = (message: string, initial = '', options: DialogOptions = 
 export const askConfirm = (message: string, options: DialogOptions = {}) =>
   open('confirm', message, '', options) as Promise<boolean>;
 
-// Asks the user to pick one of options.choices; resolves to its value, or null when cancelled.
-export const askChoice = (message: string, options: DialogOptions & { choices: Array<{ value: string; label: string }> }) =>
-  open('choice', message, options.choices[0]?.value ?? '', options) as Promise<string | null>;
-
 // Asks for a type and a note together. Resolves to { value, note }, or null when cancelled.
 export const askTypeAndReason = (
   message: string,

@@ -191,7 +191,6 @@ export const Sales: React.FC<SalesProps> = ({ userRole }) => {
         setHistoryInfo(`Sent for approval: undo of ${sale.reference}. Nothing changes until an admin approves it.`);
         return;
       }
-      window.dispatchEvent(new CustomEvent('inventory-changed'));
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not undo the sale.');

@@ -126,7 +126,6 @@ export const Stock: React.FC<StockProps> = ({
         method: 'PUT',
         body: JSON.stringify({ ...item, price, updatedBy: userName }),
       });
-      window.dispatchEvent(new CustomEvent('inventory-changed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the price.');
     }
@@ -341,7 +340,6 @@ export const Stock: React.FC<StockProps> = ({
       setSellPrices({});
       setSaleReference(await loadSuggestedInvoice('sale'));
       setIsConfirmOpen(false);
-      window.dispatchEvent(new CustomEvent('inventory-changed'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not record the sale.');
       setIsConfirmOpen(false);
@@ -373,7 +371,6 @@ export const Stock: React.FC<StockProps> = ({
         setStockInSupplierId('');
         setAddToExisting(false);
         setIsConfirmOpen(false);
-        window.dispatchEvent(new CustomEvent('inventory-changed'));
         setStockInInvoice(await loadSuggestedInvoice('in'));
       } catch (recordError) {
         setError(recordError instanceof Error ? recordError.message : 'Could not record the stock in.');

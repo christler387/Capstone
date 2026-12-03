@@ -22,5 +22,7 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
     throw new Error(message || `Request failed with ${response.status}`);
   }
 
+  // A successful change tells the open screens at once, so they show it without waiting.
+  if (options?.method && options.method !== 'GET') window.dispatchEvent(new Event('data-changed'));
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
 }

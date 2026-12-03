@@ -79,7 +79,6 @@ export const ChangeRequestsPage: React.FC = () => {
       if (approve) {
         if (!(await askConfirm(`Approve: ${TYPE_LABELS[request.type]} on ${request.invoice || 'no invoice'} (${request.itemName})?`))) return;
         await apiRequest(`/change-requests/${encodeURIComponent(request.id)}/approve`, { method: 'POST' });
-        window.dispatchEvent(new CustomEvent('inventory-changed'));
       } else {
         const note = (await askText('Reason for rejecting this request:'));
         if (!note || !note.trim()) return;

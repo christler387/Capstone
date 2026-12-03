@@ -323,7 +323,6 @@ const InvoiceModal: React.FC<{
         onChanged();
         return;
       }
-      window.dispatchEvent(new CustomEvent('inventory-changed'));
       onChanged();
       load();
     } catch (err) {
@@ -346,7 +345,6 @@ const InvoiceModal: React.FC<{
         setInfo('Sent for approval. Nothing changes until an admin approves it.');
         return;
       }
-      window.dispatchEvent(new CustomEvent('inventory-changed'));
       onChanged();
       load();
     } catch (err) {
@@ -385,7 +383,6 @@ const InvoiceModal: React.FC<{
         setInfo(`Sent for approval: undo ${qty} ${line.itemName}. Nothing changes until an admin approves it.`);
         return;
       }
-      window.dispatchEvent(new CustomEvent('inventory-changed'));
       onChanged();
       load();
     } catch (err) {
@@ -416,7 +413,6 @@ const InvoiceModal: React.FC<{
         setInfo(`Sent for approval: invoice ${invoiceLabel(reference)} to ${newRef}. Nothing changes until an admin approves it.`);
         return;
       }
-      window.dispatchEvent(new CustomEvent('inventory-changed'));
       onChanged();
       onClose();
     } catch (err) {
@@ -439,7 +435,6 @@ const InvoiceModal: React.FC<{
         setInfo('Sent for approval. Nothing changes until an admin approves it.');
         return;
       }
-      window.dispatchEvent(new CustomEvent('inventory-changed'));
       onChanged();
       onClose();
     } catch (err) {

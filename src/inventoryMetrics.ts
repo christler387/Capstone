@@ -25,15 +25,6 @@ export function getLocalCost(item: { price?: number; discount?: number }): numbe
 }
 
 // Total: quantity on hand times local cost. This is the stock value shown in the inventory.
-export function getStockTotal(item: { price?: number; discount?: number; quantity?: number }): number {
-  return getLocalCost(item) * (Number(item.quantity) || 0);
-}
-
-// Until the figures arrive, nothing is flagged for reorder.
-export function getEoq(item: Item): number {
-  return getReorderMetric(item)?.eoq ?? 0;
-}
-
 export function getRop(item: Item): number {
   return getReorderMetric(item)?.rop ?? 0;
 }
@@ -42,6 +33,3 @@ export function isAtReorderPoint(item: Item): boolean {
   return item.quantity < getRop(item);
 }
 
-export function getReorderQuantity(item: Item): number {
-  return getReorderMetric(item)?.reorderQty ?? 0;
-}

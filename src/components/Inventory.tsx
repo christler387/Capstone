@@ -116,10 +116,8 @@ export const Inventory: React.FC<InventoryProps> = ({
   }, [search]);
   useEffect(() => {
     const bump = () => setRefreshKey((k) => k + 1);
-    window.addEventListener('inventory-changed', bump);
     window.addEventListener('data-changed', bump);
     return () => {
-      window.removeEventListener('inventory-changed', bump);
       window.removeEventListener('data-changed', bump);
     };
   }, []);
