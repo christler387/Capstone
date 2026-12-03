@@ -4725,9 +4725,7 @@ body {
   z-index: 40;
   min-height: 0;
   padding: var(--space-3) var(--gap);
-  background: rgba(247, 243, 235, 0.92);
-  backdrop-filter: saturate(160%) blur(10px);
-  -webkit-backdrop-filter: saturate(160%) blur(10px);
+  background: var(--bg);
   border-bottom: 1px solid var(--line-soft);
   gap: var(--space-3);
 }
@@ -5750,7 +5748,7 @@ input[type='date']:focus, select:focus, textarea:focus {
   gap: 1rem;
   padding: 0.75rem var(--gap);
   min-height: 0;
-  background: rgba(247, 243, 235, 0.92);
+  background: var(--bg);
   border-bottom: 1px solid var(--line-soft);
 }
 
