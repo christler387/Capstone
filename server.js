@@ -2345,6 +2345,9 @@ async function createStockCardTables() {
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
   ) ${tableOptions}`);
+  await addColumnIfMissing("suppliers", "code_prefix", "VARCHAR(6) NULL");
+  await addIndexIfMissing("suppliers", "uq_suppliers_code_prefix", "code_prefix", true);
+  await giveSupplierCodePrefixes();
 
   // One row per supplier and item. The supplier's own code is unique within that supplier only.
   await pool.query(`CREATE TABLE IF NOT EXISTS supplier_items (
@@ -2581,6 +2584,7 @@ function cleanSupplier(body) {
     email: email || null,
     address: cleanText(body.address, 1000) || null,
     notes: cleanText(body.notes, 1000) || null,
+    codePrefix: cleanCodePrefix(body.codePrefix),
     emailOk: !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
   };
 }
@@ -2595,6 +2599,7 @@ function toSupplier(row) {
     email: row.email || "",
     address: row.address || "",
     notes: row.notes || "",
+    codePrefix: row.code_prefix || "",
     isActive: Number(row.is_active) === SUPPLIER_STATUS_ACTIVE,
     itemCount: Number(row.item_count) || 0,
   };
@@ -2663,13 +2668,19 @@ app.post(
     if (!data.name) return res.status(400).json({ error: "Supplier name is required." });
     if (!data.emailOk) return res.status(400).json({ error: "Enter a valid email address." });
 
+    const [codeRows] = await pool.query("SELECT code_prefix FROM suppliers WHERE code_prefix IS NOT NULL");
+    const codePrefix = data.codePrefix || newCodePrefix(data.name, new Set(codeRows.map((row) => row.code_prefix)));
+    if (!CODE_PREFIX_PATTERN.test(codePrefix)) return res.status(400).json({ error: "The code must be 2 to 6 letters or numbers." });
+    const [[taken]] = await pool.query("SELECT id FROM suppliers WHERE code_prefix=?", [codePrefix]);
+    if (taken) return res.status(409).json({ error: `Code ${codePrefix} is already used by another supplier.` });
+
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
       const [result] = await connection.query(
-        `INSERT INTO suppliers (name, contact_person, contact_number, email, address, notes, is_active, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [data.name, data.contactPerson, data.contactNumber, data.email, data.address, data.notes, SUPPLIER_STATUS_ACTIVE, actor.username],
+        `INSERT INTO suppliers (name, contact_person, contact_number, email, address, notes, code_prefix, is_active, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [data.name, data.contactPerson, data.contactNumber, data.email, data.address, data.notes, codePrefix, SUPPLIER_STATUS_ACTIVE, actor.username],
       );
       const supplierCode = `SUP-${String(result.insertId).padStart(4, "0")}`;
       await connection.query("UPDATE suppliers SET supplier_code=? WHERE id=?", [supplierCode, result.insertId]);
@@ -2693,9 +2704,16 @@ app.put(
     const data = cleanSupplier(req.body || {});
     if (!data.name) return res.status(400).json({ error: "Supplier name is required." });
     if (!data.emailOk) return res.status(400).json({ error: "Enter a valid email address." });
+    if (data.codePrefix && !CODE_PREFIX_PATTERN.test(data.codePrefix)) {
+      return res.status(400).json({ error: "The code must be 2 to 6 letters or numbers." });
+    }
+    if (data.codePrefix) {
+      const [[taken]] = await pool.query("SELECT id FROM suppliers WHERE code_prefix=? AND id<>?", [data.codePrefix, supplierId]);
+      if (taken) return res.status(409).json({ error: `Code ${data.codePrefix} is already used by another supplier.` });
+    }
     const [result] = await pool.query(
-      `UPDATE suppliers SET name=?, contact_person=?, contact_number=?, email=?, address=?, notes=? WHERE id=?`,
-      [data.name, data.contactPerson, data.contactNumber, data.email, data.address, data.notes, supplierId],
+      `UPDATE suppliers SET name=?, contact_person=?, contact_number=?, email=?, address=?, notes=?, code_prefix=COALESCE(?, code_prefix) WHERE id=?`,
+      [data.name, data.contactPerson, data.contactNumber, data.email, data.address, data.notes, data.codePrefix || null, supplierId],
     );
     if (result.affectedRows === 0) return res.status(404).json({ error: "Supplier not found." });
     res.json({ ok: true });
@@ -2849,10 +2867,29 @@ app.delete(
   }),
 );
 
-// Short letters from the supplier name, used at the start of its item codes: "VISCO" gives "VIS".
-function supplierCodePrefix(name) {
-  const letters = String(name || "").toUpperCase().replace(/[^A-Z]/g, "");
-  return letters.slice(0, 3) || "SUP";
+// A supplier's own code prefix. Its invoice and item codes start with it, so no two suppliers share one.
+const CODE_PREFIX_PATTERN = /^[A-Z0-9]{2,6}$/;
+
+function cleanCodePrefix(value) {
+  return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+}
+
+// A prefix from the supplier's name that no other supplier uses: TRI, then TRI2, TRI3, and so on.
+function newCodePrefix(name, taken) {
+  const letters = cleanCodePrefix(String(name || "").replace(/[^A-Za-z]/g, "")).slice(0, 3) || "SUP";
+  let candidate = letters;
+  for (let n = 2; taken.has(candidate); n += 1) candidate = `${letters}${n}`;
+  return candidate;
+}
+
+async function giveSupplierCodePrefixes() {
+  const [rows] = await pool.query("SELECT id, name, code_prefix FROM suppliers ORDER BY id");
+  const taken = new Set(rows.map((row) => row.code_prefix).filter(Boolean));
+  for (const row of rows.filter((supplier) => !supplier.code_prefix)) {
+    const prefix = newCodePrefix(row.name, taken);
+    taken.add(prefix);
+    await pool.query("UPDATE suppliers SET code_prefix=? WHERE id=?", [prefix, row.id]);
+  }
 }
 
 // The next free code for a supplier: VIS0001, then VIS0002, and so on, after the highest one used.
@@ -2863,9 +2900,9 @@ app.get(
     if (!actor) return;
     const supplierId = toPositiveInt(req.params.id);
     if (!supplierId) return res.status(400).json({ error: "Invalid supplier." });
-    const [[supplier]] = await pool.query("SELECT name FROM suppliers WHERE id=?", [supplierId]);
+    const [[supplier]] = await pool.query("SELECT code_prefix FROM suppliers WHERE id=?", [supplierId]);
     if (!supplier) return res.status(404).json({ error: "Supplier not found." });
-    const prefix = supplierCodePrefix(supplier.name);
+    const prefix = supplier.code_prefix;
     // Numbering continues across all suppliers, so a code is never handed out twice.
     const [rows] = await pool.query(
       "SELECT supplier_item_code FROM supplier_items WHERE supplier_item_code LIKE ?",
@@ -3832,12 +3869,12 @@ app.get(
 // Reorder figures for every item, worked out in the database. The formulas are the ones the app has always used:
 // demand from the stock-out history, then the economic order quantity, reorder point and order quantity.
 // Adds an index once, so queries on large tables stay fast. The check keeps it safe to run on every start.
-async function addIndexIfMissing(table, name, columns) {
+async function addIndexIfMissing(table, name, columns, unique = false) {
   const [[row]] = await pool.query(
     "SELECT COUNT(*) AS n FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?",
     [table, name],
   );
-  if (Number(row.n) === 0) await pool.query(`CREATE INDEX \`${name}\` ON \`${table}\` (${columns})`);
+  if (Number(row.n) === 0) await pool.query(`CREATE ${unique ? "UNIQUE " : ""}INDEX \`${name}\` ON \`${table}\` (${columns})`);
 }
 
 async function reorderMap() {
@@ -4071,23 +4108,26 @@ async function saleNumberUsed(db, reference) {
 }
 
 // The next free number of one series: stock in invoices ("in") or sale references ("sale").
-async function suggestInvoiceNumber(db, kind) {
+// The next free invoice number. A supplier's invoices count on from its own code (TR0001, TR0002);
+// the rest of the stock in invoices, and sales, use digits only (00001, 00002).
+async function suggestInvoiceNumber(db, kind, prefix = "") {
   const isSale = kind === "sale";
-  const [rows] = await db.query(
-    isSale
-      ? "SELECT reference FROM sales WHERE reference >= '0' AND reference < ':' ORDER BY reference DESC LIMIT 200"
-      : "SELECT reference FROM movements WHERE type='IN' AND reference >= '0' AND reference < ':' ORDER BY reference DESC LIMIT 200",
-  );
+  const range = "reference >= '0' AND reference < ':'";
+  const [rows] = isSale
+    ? await db.query(`SELECT reference FROM sales WHERE ${range} ORDER BY reference DESC LIMIT 200`)
+    : prefix
+      ? await db.query("SELECT reference FROM movements WHERE type='IN' AND reference LIKE ? ORDER BY reference DESC LIMIT 200", [`${prefix}%`])
+      : await db.query(`SELECT reference FROM movements WHERE type='IN' AND ${range} ORDER BY reference DESC LIMIT 200`);
+  const digits = new RegExp(`^${prefix}([0-9]+)$`);
   let last = null;
   for (const row of rows) {
-    if (!/^[0-9]+$/.test(row.reference)) continue;
-    if (!last || Number(row.reference) > Number(last)) last = row.reference;
+    const match = digits.exec(row.reference);
+    if (match && (last === null || Number(match[1]) > Number(last))) last = match[1];
   }
-  if (last === null) return "00001";
-  const width = last.length;
+  if (last === null) return prefix ? `${prefix}0001` : "00001";
   let next = Number(last) + 1;
   for (;;) {
-    const candidate = String(next).padStart(width, "0");
+    const candidate = prefix + String(next).padStart(last.length, "0");
     const used = isSale ? await saleNumberUsed(db, candidate) : await stockInNumberUsed(db, candidate);
     if (!used) return candidate;
     next += 1;
@@ -4100,7 +4140,11 @@ app.get(
     const actor = await requireSignedIn(req, res);
     if (!actor) return;
     const kind = req.query.kind === "sale" ? "sale" : "in";
-    res.json({ invoice: await suggestInvoiceNumber(pool, kind) });
+    const supplierId = toPositiveInt(req.query.supplier);
+    const [[supplier]] = kind === "in" && supplierId
+      ? await pool.query("SELECT code_prefix FROM suppliers WHERE id=?", [supplierId])
+      : [[null]];
+    res.json({ invoice: await suggestInvoiceNumber(pool, kind, supplier?.code_prefix || "") });
   }),
 );
 
@@ -4392,6 +4436,14 @@ async function sendForApproval(res, actor, type, targetId, reason, newValue = nu
         return res.status(404).json({ error: "Stock-in line not found." });
       }
       info = { itemId: m.item_id, itemName: m.item_name, invoice: m.reference || "", oldValue: Number(m.qty), newValue: 0 };
+    }
+    const [[waiting]] = await connection.query(
+      "SELECT id FROM change_requests WHERE status='PENDING' AND (target_id=? OR (? <> '' AND invoice=?)) LIMIT 1",
+      [targetId, info.invoice || "", info.invoice || ""],
+    );
+    if (waiting) {
+      await connection.rollback();
+      return res.status(409).json({ error: "This is already waiting for an admin's decision. Wait for it to be decided before requesting again." });
     }
     await recordChangeRequest(connection, {
       type, targetId, invoice: info.invoice, itemId: info.itemId, itemName: info.itemName,

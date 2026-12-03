@@ -8,6 +8,7 @@ interface SupplierRow {
   id: number;
   supplierId: string;
   name: string;
+  codePrefix: string;
   contactPerson: string;
   contactNumber: string;
   email: string;
@@ -43,7 +44,7 @@ interface SuppliersProps {
   onItemRenamed?: (oldId: string, newId: string) => void;
 }
 
-const EMPTY_FORM = { name: '', contactPerson: '', contactNumber: '', email: '', address: '', notes: '' };
+const EMPTY_FORM = { name: '', codePrefix: '', contactPerson: '', contactNumber: '', email: '', address: '', notes: '' };
 
 export const Suppliers: React.FC<SuppliersProps> = ({ inventory, onOpenStockCard, onItemRenamed }) => {
   // Staff have the same features as admins.
@@ -129,6 +130,7 @@ export const Suppliers: React.FC<SuppliersProps> = ({ inventory, onOpenStockCard
     setEditingId(detail.id);
     setForm({
       name: detail.name,
+      codePrefix: detail.codePrefix,
       contactPerson: detail.contactPerson,
       contactNumber: detail.contactNumber,
       email: detail.email,
@@ -447,6 +449,17 @@ export const Suppliers: React.FC<SuppliersProps> = ({ inventory, onOpenStockCard
           <label className="sup-field">
             <span>Supplier name *</span>
             <input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
+          </label>
+          <label className="sup-field">
+            <span>Code prefix</span>
+            <input
+              className="font-mono"
+              maxLength={6}
+              placeholder="e.g. TR"
+              value={form.codePrefix}
+              onChange={(e) => setForm((f) => ({ ...f, codePrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') }))}
+            />
+            <small>Letters or numbers, unique to this supplier. Their invoice and item codes start with it.</small>
           </label>
           <div className="sup-field-row">
             <label className="sup-field">

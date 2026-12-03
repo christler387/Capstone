@@ -63,9 +63,10 @@ export const Stock: React.FC<StockProps> = ({
   }, [stockInPrefill]);
 
   // kind 'in' is the next stock-in invoice; kind 'sale' is the next stock-out reference. Two separate series.
-  const loadSuggestedInvoice = async (kind: 'in' | 'sale') => {
+  const loadSuggestedInvoice = async (kind: 'in' | 'sale', supplier = '') => {
     try {
-      const { invoice } = await apiRequest<{ invoice: string }>(`/stock-in/next-invoice${kind === 'sale' ? '?kind=sale' : ''}`);
+      const query = new URLSearchParams(kind === 'sale' ? { kind: 'sale' } : supplier ? { supplier } : {});
+      const { invoice } = await apiRequest<{ invoice: string }>(`/stock-in/next-invoice?${query}`);
       if (kind === 'sale') setSuggestedSale(invoice);
       else setSuggestedInvoice(invoice);
       return invoice;
@@ -371,7 +372,7 @@ export const Stock: React.FC<StockProps> = ({
         setStockInSupplierId('');
         setAddToExisting(false);
         setIsConfirmOpen(false);
-        setStockInInvoice(await loadSuggestedInvoice('in'));
+        setStockInInvoice(await loadSuggestedInvoice('in', stockInSupplierId));
       } catch (recordError) {
         setError(recordError instanceof Error ? recordError.message : 'Could not record the stock in.');
         setIsConfirmOpen(false);
@@ -537,7 +538,17 @@ export const Stock: React.FC<StockProps> = ({
             </label>
             <label className="stk-sale-field">
               <span>Supplier <em>optional</em></span>
-              <select value={stockInSupplierId} onChange={(e) => setStockInSupplierId(e.target.value)}>
+              <select
+                value={stockInSupplierId}
+                onChange={(e) => {
+                  const supplier = e.target.value;
+                  setStockInSupplierId(supplier);
+                  // The invoice number follows the supplier's own code, unless a number was typed.
+                  void loadSuggestedInvoice('in', supplier).then((invoice) =>
+                    setStockInInvoice((current) => (current === '' || current === suggestedInvoice ? invoice : current)),
+                  );
+                }}
+              >
                 <option value="">No supplier</option>
                 {suppliers.filter((sup) => sup.isActive).map((sup) => (
                   <option key={sup.id} value={sup.id}>{sup.name} ({sup.supplierId})</option>
