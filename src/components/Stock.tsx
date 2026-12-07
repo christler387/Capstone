@@ -7,6 +7,13 @@ import { apiRequest } from '../apiClient';
 import { Modal } from './Modal';
 import { getLocalCost } from '../inventoryMetrics';
 
+// The due date for a number of days from today, as YYYY-MM-DD in local time.
+const dueFromTerms = (days: string) => {
+  const date = new Date();
+  date.setDate(date.getDate() + (Number(days) || 0));
+  return date.toLocaleDateString('en-CA');
+};
+
 const formatPeso = (value: number) =>
   `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -45,6 +52,7 @@ export const Stock: React.FC<StockProps> = ({
   selectedItemId,
   newItemId,
   userName,
+  userRole,
 }) => {
   const [tab, setTab] = useState<Tab>('in');
   // Each tab keeps its own list, so switching tabs does not lose a half-finished sheet.
@@ -63,6 +71,14 @@ export const Stock: React.FC<StockProps> = ({
   }, [stockInPrefill]);
 
   // kind 'in' is the next stock-in invoice; kind 'sale' is the next stock-out reference. Two separate series.
+  const loadSaleNumber = (docType: 'SI' | 'DR') =>
+    apiRequest<{ invoice: string }>(`/sales/next-number?docType=${docType}`)
+      .then(({ invoice }) => {
+        setSuggestedSale(invoice);
+        setSaleReference(invoice);
+      })
+      .catch(() => undefined);
+
   const loadSuggestedInvoice = async (kind: 'in' | 'sale', supplier = '') => {
     try {
       const query = new URLSearchParams(kind === 'sale' ? { kind: 'sale' } : supplier ? { supplier } : {});
@@ -78,7 +94,9 @@ export const Stock: React.FC<StockProps> = ({
   // Fill each number with its next free one when the screen opens, unless one is already there.
   useEffect(() => {
     void loadSuggestedInvoice('in').then((invoice) => setStockInInvoice((current) => current || invoice));
-    void loadSuggestedInvoice('sale').then((invoice) => setSaleReference((current) => current || invoice));
+    apiRequest<{ id: number; name: string; customerId: string; defaultTermsDays: number | null; isActive: boolean }[]>('/customers')
+      .then((list) => setCustomers(list.filter((c) => c.isActive)))
+      .catch(() => undefined);
   }, []);
   // Stock-out details: the invoice number, the customer, and each item's selling price.
   const [saleReference, setSaleReference] = useState('');
@@ -89,6 +107,18 @@ export const Stock: React.FC<StockProps> = ({
   const [suggestedInvoice, setSuggestedInvoice] = useState('');
   // The next free sale reference, from its own number series.
   const [suggestedSale, setSuggestedSale] = useState('');
+  // Stock out to a customer: who, which document, and on what terms.
+  const [customers, setCustomers] = useState<{ id: number; customerId: string; name: string; defaultTermsDays: number | null }[]>([]);
+  const [saleCustomer, setSaleCustomer] = useState('');
+  const [saleDocType, setSaleDocType] = useState<'SI' | 'DR'>('SI');
+  const [salePayment, setSalePayment] = useState<'CASH' | 'TERM'>('CASH');
+  const [saleTerms, setSaleTerms] = useState('');
+  const [saleDue, setSaleDue] = useState('');
+  const [creditWarning, setCreditWarning] = useState<string | null>(null);
+  useEffect(() => {
+    void loadSaleNumber(saleDocType);
+  }, [saleDocType]);
+
   const [stockInSupplierId, setStockInSupplierId] = useState('');
   // Lines already recorded on the invoice number typed above, so the sheet reads as the whole invoice.
   const [invoiceLines, setInvoiceLines] = useState<Array<{ id: string; itemId: string; itemName: string; qty: number; unit: string }>>([]);
@@ -323,26 +353,39 @@ export const Stock: React.FC<StockProps> = ({
   };
 
   // Records a stock-out sale. The stock deduction, the stock card line and the sale are saved together on the server.
-  const confirmSale = async () => {
+  const confirmSale = async (overrideCreditLimit = false) => {
     if (isRecording) return;
     setIsRecording(true);
     setError(null);
     try {
+      const onTerms = Boolean(saleCustomer) && saleDocType === 'SI' && salePayment === 'TERM';
       await apiRequest<{ id: string }>('/sales', {
         method: 'POST',
         body: JSON.stringify({
           batchId: saleBatchId.current,
           reference: saleReference.trim(),
           lines: lines.map((line) => ({ itemId: line.itemId, quantity: line.qty, unitPrice: Number(sellPrices[line.itemId]) })),
+          customerId: saleCustomer ? Number(saleCustomer) : null,
+          docType: saleDocType,
+          paymentType: onTerms ? 'TERM' : 'CASH',
+          termsDays: onTerms && saleTerms ? Number(saleTerms) : undefined,
+          dueDate: onTerms && saleDue ? saleDue : undefined,
+          overrideCreditLimit,
         }),
       });
+      setSaleCustomer('');
+      setSalePayment('CASH');
+      setSaleTerms('');
+      setSaleDue('');
       saleBatchId.current = null;
       setSheets((prev) => ({ ...prev, out: [] }));
       setSellPrices({});
-      setSaleReference(await loadSuggestedInvoice('sale'));
+      void loadSaleNumber(saleDocType);
       setIsConfirmOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not record the sale.');
+      const message = err instanceof Error ? err.message : 'Could not record the sale.';
+      if (message.startsWith('Credit limit exceeded')) setCreditWarning(message);
+      else setError(message);
       setIsConfirmOpen(false);
     } finally {
       setIsRecording(false);
@@ -561,7 +604,58 @@ export const Stock: React.FC<StockProps> = ({
         {!isIn && (
           <div className="stk-sale-fields">
             <label className="stk-sale-field">
-              <span>Invoice no. <em>*</em></span>
+              <span>Customer</span>
+              <select
+                value={saleCustomer}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const c = customers.find((x) => String(x.id) === id);
+                  setSaleCustomer(id);
+                  setSalePayment(c?.defaultTermsDays ? 'TERM' : 'CASH');
+                  setSaleTerms(c?.defaultTermsDays ? String(c.defaultTermsDays) : '');
+                  setSaleDue('');
+                }}
+              >
+                <option value="">Walk-in / cash customer</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name} ({c.customerId})</option>
+                ))}
+              </select>
+            </label>
+            <label className="stk-sale-field">
+              <span>Document</span>
+              <select value={saleDocType} onChange={(e) => setSaleDocType(e.target.value as 'SI' | 'DR')}>
+                <option value="SI">Sales invoice</option>
+                <option value="DR">Delivery receipt</option>
+              </select>
+            </label>
+            {saleCustomer && saleDocType === 'SI' && (
+              <label className="stk-sale-field">
+                <span>Payment</span>
+                <select value={salePayment} onChange={(e) => setSalePayment(e.target.value as 'CASH' | 'TERM')}>
+                  <option value="CASH">Cash</option>
+                  <option value="TERM">Credit / terms</option>
+                </select>
+              </label>
+            )}
+            {saleCustomer && saleDocType === 'SI' && salePayment === 'TERM' && (
+              <>
+                <label className="stk-sale-field">
+                  <span>Terms (days)</span>
+                  <input inputMode="numeric" value={saleTerms} onChange={(e) => setSaleTerms(e.target.value.replace(/\D/g, ''))} />
+                </label>
+                <label className="stk-sale-field">
+                  <span>Due date</span>
+                  <input
+                    type="date"
+                    value={saleDue || dueFromTerms(saleTerms)}
+                    onChange={(e) => setSaleDue(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+            <label className="stk-sale-field">
+              <span>{saleDocType === 'DR' ? 'Delivery no.' : 'Invoice no.'} <em>*</em></span>
               <input value={saleReference} onChange={(e) => setSaleReference(e.target.value)} placeholder="e.g. INV-0001" maxLength={64} />
               {suggestedSale && (
                 <span style={{ display: 'block', marginTop: 4, fontSize: '0.75rem', color: 'var(--ink-faint)' }}>
@@ -817,6 +911,25 @@ export const Stock: React.FC<StockProps> = ({
 
 
       <Modal
+        isOpen={creditWarning !== null}
+        onClose={() => setCreditWarning(null)}
+        title="Credit limit"
+        footer={
+          <div className="stk-modal-actions">
+            <button type="button" className="stk-btn is-ghost" onClick={() => setCreditWarning(null)}>Cancel</button>
+            {userRole === 'admin' && (
+              <button type="button" className="stk-btn is-danger" onClick={() => { setCreditWarning(null); void confirmSale(true); }}>
+                Proceed anyway
+              </button>
+            )}
+          </div>
+        }
+      >
+        <p className="stk-modal-warning">{creditWarning}</p>
+        {userRole !== 'admin' && <p className="stk-modal-summary">Only an admin can allow a sale over the limit. Ask an admin to record it.</p>}
+      </Modal>
+
+      <Modal
         isOpen={isConfirmOpen}
         onClose={() => setIsConfirmOpen(false)}
         title={`Confirm stock ${isIn ? 'in' : 'out'}`}
@@ -828,7 +941,7 @@ export const Stock: React.FC<StockProps> = ({
             <button
               type="button"
               className={`stk-btn ${isIn ? 'is-primary' : 'is-danger'}`}
-              onClick={isIn ? confirmRecord : confirmSale}
+              onClick={isIn ? confirmRecord : () => confirmSale(false)}
               disabled={isRecording}
             >
               {isRecording ? 'Recording…' : isIn ? 'Confirm' : 'Record sale'}

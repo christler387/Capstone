@@ -1,6 +1,6 @@
-import { askConfirm } from './AppDialog';
+import { askConfirm, askText } from './AppDialog';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Item } from '../types';
+import { Item, UserRole } from '../types';
 import { apiRequest } from '../apiClient';
 import { Modal } from './Modal';
 
@@ -24,12 +24,54 @@ export interface CustomerRow {
 
 interface CustomerDetail extends CustomerRow {
   itemCodes: { itemId: string; itemName: string; customerItemCode: string }[];
+  balance: number;
+  overdue: number;
+  availableCredit: number | null;
 }
+
+interface Invoice {
+  batchId: string;
+  docNo: string;
+  invoiceDate: string;
+  termsDays: number | null;
+  dueDate: string | null;
+  total: number;
+  paid: number;
+  balance: number;
+  status: 'PAID' | 'OVERDUE' | 'DUE_SOON' | 'PARTIAL' | 'UNPAID';
+}
+
+interface Payment {
+  id: string;
+  paymentDate: string;
+  amount: number;
+  method: string;
+  referenceNo: string;
+  notes: string;
+  recordedBy: string;
+  voided: boolean;
+  voidReason: string;
+}
+
+const STATUS_LABEL: Record<Invoice['status'], string> = {
+  PAID: 'Paid', OVERDUE: 'Overdue', DUE_SOON: 'Due soon', PARTIAL: 'Partly paid', UNPAID: 'Unpaid',
+};
+const METHODS: Record<string, string> = { CASH: 'Cash', BANK_TRANSFER: 'Bank transfer', GCASH: 'GCash', CHECK: 'Check', OTHER: 'Other' };
 
 const EMPTY_FORM = { name: '', contactPerson: '', phone: '', email: '', address: '', tin: '', notes: '', defaultTermsDays: '', creditLimit: '' };
 const money = (value: number) => `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: string) => void }> = ({ inventory, onOpenStockCard }) => {
+export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: string) => void; userRole?: UserRole }> = ({
+  inventory,
+  onOpenStockCard,
+  userRole,
+}) => {
+  const isAdmin = userRole === 'admin';
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [isPayOpen, setIsPayOpen] = useState(false);
+  const [payForm, setPayForm] = useState({ amount: '', paymentDate: new Date().toLocaleDateString('en-CA'), method: 'CASH', referenceNo: '', notes: '' });
+  const [payError, setPayError] = useState<string | null>(null);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all');
@@ -55,9 +97,23 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
     void loadList();
   }, []);
 
+  const loadMoney = (id: number) =>
+    Promise.all([apiRequest<Invoice[]>(`/customers/${id}/invoices`), apiRequest<Payment[]>(`/customers/${id}/payments`)])
+      .then(([i, p]) => {
+        setInvoices(i);
+        setPayments(p);
+      })
+      .catch((err: Error) => setError(err.message));
+
+  // Reloads the customer, the invoices and the payments together.
+  const refresh = (id: number) => Promise.all([loadDetail(id), loadMoney(id), loadList()]);
+
   useEffect(() => {
-    if (selectedId === null) setDetail(null);
-    else void loadDetail(selectedId);
+    if (selectedId === null) {
+      setDetail(null);
+      return;
+    }
+    void refresh(selectedId);
   }, [selectedId]);
 
   const visible = useMemo(() => {
@@ -147,6 +203,33 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
     if (!(await askConfirm(`Remove the code for ${itemName}? The inventory item is not deleted.`))) return;
     await apiRequest(`/customers/${detail.id}/item-codes/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
     await loadDetail(detail.id);
+  };
+
+  const savePayment = async () => {
+    if (!detail) return;
+    setPayError(null);
+    try {
+      await apiRequest(`/customers/${detail.id}/payments`, {
+        method: 'POST',
+        body: JSON.stringify({ ...payForm, amount: Number(payForm.amount) }),
+      });
+      setIsPayOpen(false);
+      await refresh(detail.id);
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : 'Could not record the payment.');
+    }
+  };
+
+  const voidPayment = async (payment: Payment) => {
+    if (!detail) return;
+    const reason = await askText(`Why is this payment of ₱${payment.amount.toFixed(2)} being voided?`, '', { title: 'Void payment', confirmLabel: 'Void', minLength: 3, multiline: true });
+    if (!reason) return;
+    try {
+      await apiRequest(`/payments/${payment.id}/void`, { method: 'PATCH', body: JSON.stringify({ reason }) });
+      await refresh(detail.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not void the payment.');
+    }
   };
 
   const pickableItems = useMemo(() => {
@@ -260,6 +343,86 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
                 <div><dt>Notes</dt><dd>{detail.notes || '—'}</dd></div>
               </dl>
 
+              <div className="cus-money">
+                <div className="cus-stats">
+                  <div><span>Outstanding</span><strong>{money(detail.balance)}</strong></div>
+                  <div className={detail.overdue > 0 ? 'is-over' : ''}><span>Overdue</span><strong>{money(detail.overdue)}</strong></div>
+                  <div><span>Available credit</span><strong>{detail.availableCredit === null ? 'No limit' : money(detail.availableCredit)}</strong></div>
+                </div>
+                {detail.creditLimit !== null && detail.creditLimit > 0 && (
+                  <div className="cus-bar" role="progressbar" aria-valuenow={Math.round((detail.balance / detail.creditLimit) * 100)} aria-valuemin={0} aria-valuemax={100}>
+                    <div
+                      className={`cus-bar-fill ${detail.balance >= detail.creditLimit ? 'is-over' : detail.balance >= detail.creditLimit * 0.8 ? 'is-warn' : ''}`}
+                      style={{ width: `${Math.min(100, (detail.balance / detail.creditLimit) * 100)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="sup-items-head">
+                <h4>Invoices <span className="sup-muted">({invoices.length})</span></h4>
+                <div className="sup-items-head-actions">
+                  <button type="button" className="sup-btn is-primary" onClick={() => { setPayError(null); setIsPayOpen(true); }} disabled={detail.balance <= 0}>
+                    <i className="bx bx-money" aria-hidden="true"></i> Record payment
+                  </button>
+                </div>
+              </div>
+              {invoices.length === 0 ? (
+                <p className="sup-muted sup-pad">No invoices on terms yet.</p>
+              ) : (
+                <div className="sup-table-wrap">
+                  <table className="sup-table">
+                    <thead>
+                      <tr><th>Invoice</th><th>Date</th><th>Due</th><th className="num">Total</th><th className="num">Balance</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                      {invoices.map((i) => (
+                        <tr key={i.batchId}>
+                          <td><span className="sup-code">{i.docNo}</span></td>
+                          <td>{i.invoiceDate}</td>
+                          <td>{i.dueDate ?? '—'}</td>
+                          <td className="num">{money(i.total)}</td>
+                          <td className="num">{money(i.balance)}</td>
+                          <td><span className={`sup-status cus-status-${i.status.toLowerCase()}`}>{STATUS_LABEL[i.status]}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="sup-items-head">
+                <h4>Payments <span className="sup-muted">({payments.length})</span></h4>
+              </div>
+              {payments.length === 0 ? (
+                <p className="sup-muted sup-pad">No payments yet.</p>
+              ) : (
+                <div className="sup-table-wrap">
+                  <table className="sup-table">
+                    <thead>
+                      <tr><th>Date</th><th className="num">Amount</th><th>Method</th><th>Reference</th><th aria-label="Actions" /></tr>
+                    </thead>
+                    <tbody>
+                      {payments.map((p) => (
+                        <tr key={p.id} className={p.voided ? 'is-void' : undefined}>
+                          <td>{p.paymentDate}</td>
+                          <td className="num">{money(p.amount)}</td>
+                          <td>{METHODS[p.method] ?? p.method}</td>
+                          <td><span className="sup-muted sup-small">{p.referenceNo || '—'}</span></td>
+                          <td className="sup-actions">
+                            {p.voided ? <span className="sup-muted sup-small">Voided: {p.voidReason}</span> : isAdmin && (
+                              <button type="button" className="sup-icon is-danger" aria-label="Void payment" onClick={() => voidPayment(p)}>
+                                <i className="bx bx-block" aria-hidden="true"></i>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
               <div className="sup-items-head">
                 <h4>Their item codes <span className="sup-muted">({detail.itemCodes.length})</span></h4>
                 <div className="sup-items-head-actions">
@@ -358,6 +521,49 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
           <label className="sup-field">
             <span>Notes</span>
             <textarea rows={2} value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
+          </label>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={isPayOpen}
+        onClose={() => setIsPayOpen(false)}
+        title={`Record payment from ${detail?.name ?? 'customer'}`}
+        footer={
+          <div className="sup-modal-actions">
+            <button type="button" className="sup-btn is-ghost" onClick={() => setIsPayOpen(false)}>Cancel</button>
+            <button type="button" className="sup-btn is-primary" onClick={savePayment}>Save payment</button>
+          </div>
+        }
+      >
+        <div className="sup-form">
+          {payError && <div className="sup-alert" role="alert">{payError}</div>}
+          <p className="sup-muted sup-small">Applied to the oldest due invoices first. Balance: {money(detail?.balance ?? 0)}.</p>
+          <div className="sup-field-row">
+            <label className="sup-field">
+              <span>Amount received (₱) *</span>
+              <input inputMode="decimal" value={payForm.amount} onChange={(e) => setPayForm((f) => ({ ...f, amount: e.target.value }))} />
+            </label>
+            <label className="sup-field">
+              <span>Payment date</span>
+              <input type="date" value={payForm.paymentDate} onChange={(e) => setPayForm((f) => ({ ...f, paymentDate: e.target.value }))} />
+            </label>
+          </div>
+          <div className="sup-field-row">
+            <label className="sup-field">
+              <span>Method</span>
+              <select value={payForm.method} onChange={(e) => setPayForm((f) => ({ ...f, method: e.target.value }))}>
+                {Object.entries(METHODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <label className="sup-field">
+              <span>Reference / check no.</span>
+              <input value={payForm.referenceNo} onChange={(e) => setPayForm((f) => ({ ...f, referenceNo: e.target.value }))} />
+            </label>
+          </div>
+          <label className="sup-field">
+            <span>Notes</span>
+            <textarea rows={2} value={payForm.notes} onChange={(e) => setPayForm((f) => ({ ...f, notes: e.target.value }))} />
           </label>
         </div>
       </Modal>

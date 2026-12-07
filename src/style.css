@@ -9926,3 +9926,21 @@ picture { display: contents; }
 .public-intro { max-width: 640px; margin: 0 auto; padding: 32px 24px; line-height: 1.5; }
 .public-intro h1 { font-size: 1.75rem; margin: 0 0 8px; }
 .public-intro h2 { font-size: 1.1rem; margin: 20px 0 6px; }
+
+/* ---- Customers: credit, invoices and payments ---- */
+.cus-money { margin: 14px 0 6px; display: grid; gap: 12px; }
+.cus-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cus-stats div { border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--surface); }
+.cus-stats span { display: block; font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-muted); }
+.cus-stats strong { font-size: 1rem; }
+.cus-stats .is-over strong { color: var(--accent); }
+.cus-bar { height: 8px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+.cus-bar-fill { height: 100%; background: var(--success); border-radius: 999px; transition: width 0.3s ease; }
+.cus-bar-fill.is-warn { background: var(--yellow); }
+.cus-bar-fill.is-over { background: var(--accent); }
+.cus-status-overdue { color: var(--accent); }
+.cus-status-due_soon, .cus-status-partial { color: var(--yellow); }
+.cus-status-paid { color: var(--success); }
+tr.is-void td { opacity: 0.5; text-decoration: line-through; }
+
+.cus-money td, .cus-money th { white-space: nowrap; }
