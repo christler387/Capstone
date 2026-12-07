@@ -29,7 +29,7 @@ async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : response.json();
 }
 import { Login } from './components/Login';
-import skyrunLogo from './assets/Skyrun.webp';
+import logoMark from './assets/logo-mark.webp';
 import { setReorderMetrics, ReorderMetric } from './inventoryMetrics';
 
 // Screens that are not needed on first load are fetched the first time they are opened.
@@ -1002,7 +1002,7 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
         <React.Suspense fallback={null}>
         <header className="app-header">
           <div className="header-info">
-            <img className="brand-logo" src={skyrunLogo} alt="" aria-hidden="true" />
+            <img className="brand-logo" src={logoMark} alt="" aria-hidden="true" />
             <span className="brand-wordmark brand-wordmark--header">SKYRUN</span>
             <h1 className="sr-only">
               {currentSection === 'warehouse' ? 'Warehouse Map' : currentSection === 'stock-card' ? 'Stock Card' : currentSection === 'sales' ? 'Sales & profit' : currentSection === 'stock-in-history' ? 'Stock in history' : currentSection.charAt(0).toUpperCase() + currentSection.slice(1)}
