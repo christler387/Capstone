@@ -3036,6 +3036,12 @@ app.post(
     const batchId = cleanText(body.batchId, 64);
     const reference = cleanText(body.reference, 64);
     const rawLines = Array.isArray(body.lines) ? body.lines : [];
+    const customerId = body.customerId ? toPositiveInt(body.customerId) : null;
+    if (body.customerId && !customerId) return res.status(400).json({ error: "Choose a valid customer." });
+    const docType = body.docType === "DR" ? "DR" : "SI";
+    const paymentType = docType === "SI" && body.paymentType === "TERM" ? "TERM" : "CASH";
+    if (paymentType === "TERM" && !customerId) return res.status(400).json({ error: "Choose a customer for a sale on terms." });
+    const overrideCreditLimit = body.overrideCreditLimit === true;
     if (!batchId) return res.status(400).json({ error: "Missing sale batch ID." });
     if (!reference) return res.status(400).json({ error: "Enter the invoice number." });
     if (rawLines.length === 0 || rawLines.length > 100) {
@@ -3072,6 +3078,46 @@ app.post(
           return { status: 409, error: `Invoice ${reference} is already used. The next free number is ${next}.` };
         }
         const now = new Date();
+        const customer = customerId ? (await connection.query("SELECT * FROM customers WHERE id=? AND is_active=1", [customerId]))[0][0] : null;
+        if (customerId && !customer) {
+          await connection.rollback();
+          return { status: 400, body: { error: "That customer is not active or does not exist." } };
+        }
+        let terms = null;
+        let dueDate = null;
+        if (paymentType === "TERM") {
+          const termsInput = body.termsDays === undefined || body.termsDays === "" ? customer.default_terms_days : body.termsDays;
+          terms = Number(termsInput);
+          const invoiceDate = localDateString(now);
+          dueDate = body.dueDate === undefined || body.dueDate === "" ? addDays(invoiceDate, terms) : body.dueDate;
+          if (!Number.isInteger(terms) || terms < 1 || terms > 365 || !isIsoDate(dueDate) || dueDate < invoiceDate) {
+            await connection.rollback();
+            return { status: 400, body: { error: "Enter the payment terms in days (1 to 365), and a due date on or after the invoice date." } };
+          }
+          if (customer.credit_limit !== null) {
+            const saleTotal = round2(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0));
+            const outstanding = (await receivableSummary(connection, customerId)).balance;
+            const limit = Number(customer.credit_limit);
+            const overBy = round2(outstanding + saleTotal - limit);
+            if (overBy > 0) {
+              if (!(overrideCreditLimit && actor.role === "admin")) {
+                await connection.rollback();
+                return {
+                  status: 409,
+                  body: {
+                    error: `Credit limit exceeded. Limit ₱${limit.toFixed(2)}, outstanding ₱${outstanding.toFixed(2)}, this sale ₱${saleTotal.toFixed(2)}, over by ₱${overBy.toFixed(2)}.`,
+                    creditLimitExceeded: { limit, outstanding, saleTotal, overBy },
+                  },
+                };
+              }
+              // An admin allowed it: the override is kept with who allowed it and by how much.
+              await connection.query(
+                "INSERT INTO credit_overrides (customer_id, sale_batch_id, credit_limit, outstanding, sale_total, over_by, approved_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [customerId, batchId, limit, outstanding, saleTotal, overBy, actor.username],
+              );
+            }
+          }
+        }
         const saved = [];
         for (let index = 0; index < lines.length; index += 1) {
           const line = lines[index];
@@ -3115,18 +3161,20 @@ app.post(
           });
           await connection.query(
             `INSERT INTO sales (id, batch_id, movement_id, item_id, item_name, part_number, quantity, unit_cost, unit_price,
-               total_cost, total_sales, gross_profit, customer, reference, txn_date, txn_time, recorded_by, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'COMPLETED')`,
+               total_cost, total_sales, gross_profit, customer, reference, txn_date, txn_time, recorded_by, status,
+               customer_id, doc_type, payment_type, terms_days, due_date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?)`,
             [
               `${batchId}-${index + 1}`, batchId, movementId, line.itemId, item.name, item.part_number || null,
               line.quantity, unitCost, round2(line.unitPrice), totalCost, totalSales, grossProfit,
               reference, localDateString(now), localDateTimeString(now), actor.username,
+              customerId, docType, paymentType, terms, dueDate,
             ],
           );
           saved.push({ itemId: line.itemId, quantity: line.quantity, totalSales, totalCost, grossProfit });
         }
         await connection.commit();
-        return { status: 201, lines: saved };
+        return { status: 201, lines: saved, docType, customerId, dueDate };
       } catch (error) {
         await connection.rollback();
         throw error;
@@ -3134,8 +3182,8 @@ app.post(
     });
 
     if (outcome.status === 200 && outcome.duplicate) return res.status(200).json({ duplicate: true });
-    if (outcome.status !== 201) return res.status(outcome.status).json({ error: outcome.error });
-    res.status(201).json({ id: batchId, lines: outcome.lines });
+    if (outcome.status !== 201) return res.status(outcome.status).json(outcome.body ?? { error: outcome.error });
+    res.status(201).json({ id: batchId, lines: outcome.lines, docType: outcome.docType, customerId: outcome.customerId, dueDate: outcome.dueDate });
   }),
 );
 
@@ -4250,12 +4298,100 @@ async function createCustomerTables() {
     CONSTRAINT customer_item_codes_customer_fk FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,
     CONSTRAINT customer_item_codes_item_fk FOREIGN KEY (item_id) REFERENCES inventory(id) ON DELETE CASCADE
   ) ${tableOptions}`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS payments (
+    id VARCHAR(64) PRIMARY KEY,
+    customer_id INT NOT NULL,
+    amount DECIMAL(14,2) NOT NULL,
+    payment_date DATE NOT NULL,
+    method VARCHAR(16) NOT NULL,
+    reference_no VARCHAR(64) NULL,
+    notes VARCHAR(255) NULL,
+    created_by VARCHAR(64) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    voided_at DATETIME NULL,
+    void_reason VARCHAR(255) NULL,
+    voided_by VARCHAR(64) NULL,
+    KEY idx_payments_customer (customer_id),
+    CONSTRAINT payments_customer_fk FOREIGN KEY (customer_id) REFERENCES customers(id)
+  ) ${tableOptions}`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS payment_allocations (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    payment_id VARCHAR(64) NOT NULL,
+    sale_batch_id VARCHAR(64) NOT NULL,
+    amount DECIMAL(14,2) NOT NULL,
+    KEY idx_allocations_batch (sale_batch_id),
+    CONSTRAINT allocations_payment_fk FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE
+  ) ${tableOptions}`);
+  // Every sale that went past a customer's credit limit, with the admin who allowed it.
+  await pool.query(`CREATE TABLE IF NOT EXISTS credit_overrides (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    customer_id INT NOT NULL,
+    sale_batch_id VARCHAR(64) NOT NULL,
+    credit_limit DECIMAL(14,2) NOT NULL,
+    outstanding DECIMAL(14,2) NOT NULL,
+    sale_total DECIMAL(14,2) NOT NULL,
+    over_by DECIMAL(14,2) NOT NULL,
+    approved_by VARCHAR(64) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  ) ${tableOptions}`);
   // New sale fields are optional, so every existing sale stays valid.
   await addColumnIfMissing("sales", "customer_id", "INT NULL");
   await addColumnIfMissing("sales", "doc_type", "VARCHAR(8) NULL");
   await addColumnIfMissing("sales", "payment_type", "VARCHAR(8) NULL");
   await addColumnIfMissing("sales", "terms_days", "INT NULL");
   await addColumnIfMissing("sales", "due_date", "DATE NULL");
+}
+
+// Term invoices of a customer, each with what is paid, what is still owed, and its status.
+// Walk-in and cash sales have no receivable. Dates are read as text so there is no time-zone shift.
+async function customerInvoices(db, customerId) {
+  const [rows] = await db.query(
+    `SELECT s.batch_id, MAX(s.reference) AS doc_no, MAX(s.doc_type) AS doc_type,
+            DATE_FORMAT(MIN(s.txn_date), '%Y-%m-%d') AS invoice_date, MAX(s.terms_days) AS terms_days,
+            DATE_FORMAT(MAX(s.due_date), '%Y-%m-%d') AS due_date, SUM(s.total_sales) AS total
+     FROM sales s
+     WHERE s.customer_id=? AND s.status='COMPLETED' AND s.payment_type='TERM' AND s.doc_type='SI'
+     GROUP BY s.batch_id`,
+    [customerId],
+  );
+  const [paidRows] = await db.query(
+    `SELECT a.sale_batch_id AS batch_id, SUM(a.amount) AS paid
+     FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+     WHERE p.customer_id=? AND p.voided_at IS NULL GROUP BY a.sale_batch_id`,
+    [customerId],
+  );
+  const paidBy = new Map(paidRows.map((r) => [r.batch_id, Number(r.paid)]));
+  const today = localDateString(new Date());
+  const soon = localDateString(new Date(Date.now() + 7 * 86400000));
+  return rows
+    .map((r) => {
+      const total = round2(r.total);
+      const paid = round2(paidBy.get(r.batch_id) || 0);
+      const balance = round2(total - paid);
+      const due = r.due_date || null;
+      const status =
+        balance <= 0 ? "PAID"
+        : due && due < today ? "OVERDUE"
+        : due && due <= soon ? "DUE_SOON"
+        : paid > 0 ? "PARTIAL"
+        : "UNPAID";
+      return { batchId: r.batch_id, docNo: r.doc_no, invoiceDate: r.invoice_date, termsDays: r.terms_days, dueDate: due, total, paid, balance, status };
+    })
+    .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999") || a.invoiceDate.localeCompare(b.invoiceDate));
+}
+
+async function receivableSummary(db, customerId) {
+  const invoices = await customerInvoices(db, customerId);
+  const balance = round2(invoices.reduce((sum, i) => sum + i.balance, 0));
+  const overdue = round2(invoices.filter((i) => i.status === "OVERDUE").reduce((sum, i) => sum + i.balance, 0));
+  return { invoices, balance, overdue };
+}
+
+// Adds days to a date written as YYYY-MM-DD.
+function addDays(isoDate, days) {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
 
 // Checks what the staff typed. Blank terms or limit means cash / no limit; 0 is treated the same way.
@@ -4324,8 +4460,12 @@ app.get(
        WHERE cc.customer_id=? ORDER BY i.name`,
       [customerId],
     );
+    const summary = await receivableSummary(pool, customerId);
     res.json({
       ...toCustomer(row),
+      balance: summary.balance,
+      overdue: summary.overdue,
+      availableCredit: row.credit_limit === null ? null : round2(Number(row.credit_limit) - summary.balance),
       itemCodes: codes.map((c) => ({ itemId: c.item_id, itemName: c.item_name, customerItemCode: c.customer_item_code })),
     });
   }),
@@ -4414,6 +4554,128 @@ app.delete(
     const itemId = normalizeItemId(req.params.itemId);
     await pool.query("DELETE FROM customer_item_codes WHERE customer_id=? AND item_id=?", [customerId, itemId]);
     res.status(204).end();
+  }),
+);
+
+
+app.get(
+  "/api/customers/:id/invoices",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const customerId = toPositiveInt(req.params.id);
+    if (!customerId) return res.status(400).json({ error: "Invalid customer." });
+    res.json((await receivableSummary(pool, customerId)).invoices);
+  }),
+);
+
+app.get(
+  "/api/customers/:id/payments",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const customerId = toPositiveInt(req.params.id);
+    if (!customerId) return res.status(400).json({ error: "Invalid customer." });
+    const [rows] = await pool.query(
+      `SELECT p.id, DATE_FORMAT(p.payment_date, '%Y-%m-%d') AS payment_date, p.amount, p.method, p.reference_no, p.notes,
+              p.created_by, p.voided_at, p.void_reason, p.voided_by
+       FROM payments p WHERE p.customer_id=? ORDER BY p.payment_date DESC, p.created_at DESC`,
+      [customerId],
+    );
+    res.json(rows.map((r) => ({
+      id: r.id, paymentDate: r.payment_date, amount: Number(r.amount), method: r.method, referenceNo: r.reference_no || "",
+      notes: r.notes || "", recordedBy: r.created_by || "", voided: Boolean(r.voided_at), voidReason: r.void_reason || "", voidedBy: r.voided_by || "",
+    })));
+  }),
+);
+
+const PAYMENT_METHODS = ["CASH", "BANK_TRANSFER", "GCASH", "CHECK", "OTHER"];
+
+// Records money received from a customer. It goes to the invoices the staff chose, or oldest due first.
+app.post(
+  "/api/customers/:id/payments",
+  ah(async (req, res) => {
+    const actor = await requireSignedIn(req, res);
+    if (!actor) return;
+    const customerId = toPositiveInt(req.params.id);
+    if (!customerId) return res.status(400).json({ error: "Invalid customer." });
+    const body = req.body || {};
+    const amount = round2(Number(body.amount));
+    if (!(amount > 0)) return res.status(400).json({ error: "Enter the amount received." });
+    const paymentDate = isIsoDate(body.paymentDate) ? body.paymentDate : localDateString(new Date());
+    const method = PAYMENT_METHODS.includes(body.method) ? body.method : "CASH";
+    const referenceNo = cleanText(body.referenceNo, 64) || null;
+    const notes = cleanText(body.notes, 255) || null;
+    const chosen = Array.isArray(body.allocations) ? body.allocations : null;
+
+    const out = await inTransaction(async (connection) => {
+      const fail = (status, error) => ({ rollback: true, status, body: { error } });
+      const [[customer]] = await connection.query("SELECT id FROM customers WHERE id=? FOR UPDATE", [customerId]);
+      if (!customer) return fail(404, "Customer not found.");
+      const open = (await customerInvoices(connection, customerId)).filter((i) => i.balance > 0);
+      const owed = round2(open.reduce((sum, i) => sum + i.balance, 0));
+      if (amount > owed) return fail(400, `The payment is more than the balance of ₱${owed.toFixed(2)}.`);
+
+      let plan;
+      if (chosen) {
+        plan = chosen.map((a) => ({ batchId: String(a.batchId), amount: round2(Number(a.amount)) })).filter((a) => a.amount > 0);
+        const fits = plan.every((p) => open.some((o) => o.batchId === p.batchId && p.amount <= o.balance + 0.001));
+        if (!fits) return fail(400, "An invoice cannot take more than its balance.");
+        if (round2(plan.reduce((sum, p) => sum + p.amount, 0)) !== amount) return fail(400, "The amounts on the invoices must add up to the payment.");
+      } else {
+        let left = amount;
+        plan = [];
+        for (const invoice of open) {
+          if (left <= 0) break;
+          const take = round2(Math.min(left, invoice.balance));
+          plan.push({ batchId: invoice.batchId, amount: take });
+          left = round2(left - take);
+        }
+      }
+
+      const paymentId = `PAY-${crypto.randomUUID()}`;
+      await connection.query(
+        "INSERT INTO payments (id, customer_id, amount, payment_date, method, reference_no, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [paymentId, customerId, amount, paymentDate, method, referenceNo, notes, actor.username],
+      );
+      for (const p of plan) {
+        await connection.query("INSERT INTO payment_allocations (payment_id, sale_batch_id, amount) VALUES (?, ?, ?)", [paymentId, p.batchId, p.amount]);
+      }
+      return { status: 201, body: { id: paymentId, allocations: plan } };
+    });
+    res.status(out.status).json(out.body);
+  }),
+);
+
+// A payment entered by mistake is voided, not deleted. Only an admin can void, and the reason is kept.
+app.patch(
+  "/api/payments/:id/void",
+  ah(async (req, res) => {
+    const actor = await requireSignedIn(req, res);
+    if (!actor) return;
+    if (!isAdmin(actor)) return res.status(403).json({ error: "Only an admin can void a payment." });
+    const reason = cleanText(req.body?.reason, 255);
+    if (reason.length < 3) return res.status(400).json({ error: "Enter the reason for voiding this payment (at least 3 characters)." });
+    const [result] = await pool.query(
+      "UPDATE payments SET voided_at=NOW(), void_reason=?, voided_by=? WHERE id=? AND voided_at IS NULL",
+      [reason, actor.username, cleanText(req.params.id, 64)],
+    );
+    if (result.affectedRows === 0) return res.status(404).json({ error: "Payment not found or already voided." });
+    res.json({ ok: true });
+  }),
+);
+
+// The next free document number for a sales invoice (SI-0001) or delivery receipt (DR-0001).
+app.get(
+  "/api/sales/next-number",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const prefix = req.query.docType === "DR" ? "DR" : "SI";
+    const [rows] = await pool.query("SELECT reference FROM sales WHERE reference LIKE ? ORDER BY reference DESC LIMIT 200", [`${prefix}-%`]);
+    let last = 0;
+    for (const row of rows) {
+      const match = new RegExp(`^${prefix}-(\\d+)$`).exec(row.reference);
+      if (match) last = Math.max(last, Number(match[1]));
+    }
+    res.json({ invoice: `${prefix}-${String(last + 1).padStart(4, "0")}` });
   }),
 );
 
