@@ -1,6 +1,7 @@
 
 :root {
   font-size: 110%;
+  color-scheme: light;
   --bg: #f7f3eb;
   --panel: #dce9f2;
   --panel-deep: #a9c6d9;
