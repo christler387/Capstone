@@ -20,6 +20,7 @@ const NAV_ITEMS: { id: string; label: string }[] = [
   { id: 'stock-in-history', label: 'Stock In History' },
   { id: 'sales', label: 'Sales' },
   { id: 'suppliers', label: 'Supplier' },
+  { id: 'customers', label: 'Customers' },
   { id: 'warehouse', label: 'Warehouse Map' },
 ];
 

@@ -36,6 +36,7 @@ import { setReorderMetrics, ReorderMetric } from './inventoryMetrics';
 // Screens that are not needed on first load are fetched the first time they are opened.
 const StockCard = React.lazy(() => import('./components/StockCard').then((m) => ({ default: m.StockCard })));
 const Suppliers = React.lazy(() => import('./components/Suppliers').then((m) => ({ default: m.Suppliers })));
+const Customers = React.lazy(() => import('./components/Customers').then((m) => ({ default: m.Customers })));
 const Sales = React.lazy(() => import('./components/Sales').then((m) => ({ default: m.Sales })));
 const StockInHistoryPage = React.lazy(() => import('./components/StockInHistory').then((m) => ({ default: m.StockInHistoryPage })));
 const ChangeRequestsPage = React.lazy(() => import('./components/ChangeRequests').then((m) => ({ default: m.ChangeRequestsPage })));
@@ -110,7 +111,7 @@ const App: React.FC = () => {
   const fullLoadedRef = useRef(false);
   const latestInventory = useRef<Item[]>([]);
   latestInventory.current = inventory;
-  const FULL_SECTIONS = ['stock', 'warehouse', 'supplier', 'stock-card'];
+  const FULL_SECTIONS = ['stock', 'warehouse', 'supplier', 'stock-card', 'customers'];
   const reloadFull = (): Promise<Item[]> =>
     Promise.all([
       requestJson<Item[]>('/inventory'),
@@ -818,6 +819,8 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
             onItemRenamed={handleItemRenamed}
           />
         );
+      case 'customers':
+        return <Customers inventory={inventory} onOpenStockCard={handleOpenStockCard} />;
       case 'sales':
         return <Sales userRole={userRole} />;
       case 'stock-in-history':
