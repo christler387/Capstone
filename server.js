@@ -738,6 +738,7 @@ async function initializeDatabase() {
   }
   await createStockCardTables();
   await createSalesTable();
+  await createCustomerTables();
   await createLoginThrottleTable();
   // Sales keep the part number of the item sold. Older databases were missing this column.
   await addColumnIfMissing("sales", "part_number", "VARCHAR(100) NULL");
@@ -2916,6 +2917,7 @@ async function renameItemId(connection, oldId, newId) {
     await connection.query("UPDATE inventory_audit SET item_id=? WHERE item_id=?", [newId, oldId]);
     await connection.query("UPDATE stock_ledger SET item_id=? WHERE item_id=?", [newId, oldId]);
     await connection.query("UPDATE supplier_items SET item_id=? WHERE item_id=?", [newId, oldId]);
+    await connection.query("UPDATE customer_item_codes SET item_id=? WHERE item_id=?", [newId, oldId]);
     await connection.query("UPDATE sales SET item_id=? WHERE item_id=?", [newId, oldId]);
   } finally {
     await connection.query("SET FOREIGN_KEY_CHECKS = 1");
@@ -4213,6 +4215,205 @@ app.post(
       if (locked) await connection.query("SELECT RELEASE_LOCK('autosupply-stock-in-invoice')").catch(() => undefined);
       connection.release();
     }
+  }),
+);
+
+/* ------------------------- Customers ------------------------- */
+
+// Customers have a credit limit and default payment terms, their own item codes, and their sales link to them.
+// Sales made before this existed have no customer and remain walk-in sales.
+async function createCustomerTables() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS customers (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    customer_code VARCHAR(16) NOT NULL UNIQUE,
+    name VARCHAR(150) NOT NULL,
+    contact_person VARCHAR(120) NULL,
+    phone VARCHAR(40) NULL,
+    email VARCHAR(160) NULL,
+    address TEXT NULL,
+    tin VARCHAR(40) NULL,
+    notes TEXT NULL,
+    default_terms_days INT NULL,
+    credit_limit DECIMAL(14,2) NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_by VARCHAR(64) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  ) ${tableOptions}`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS customer_item_codes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    customer_id INT NOT NULL,
+    item_id VARCHAR(32) NOT NULL,
+    customer_item_code VARCHAR(64) NOT NULL,
+    UNIQUE KEY uq_customer_item (customer_id, item_id),
+    UNIQUE KEY uq_customer_code (customer_id, customer_item_code),
+    CONSTRAINT customer_item_codes_customer_fk FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+    CONSTRAINT customer_item_codes_item_fk FOREIGN KEY (item_id) REFERENCES inventory(id) ON DELETE CASCADE
+  ) ${tableOptions}`);
+  // New sale fields are optional, so every existing sale stays valid.
+  await addColumnIfMissing("sales", "customer_id", "INT NULL");
+  await addColumnIfMissing("sales", "doc_type", "VARCHAR(8) NULL");
+  await addColumnIfMissing("sales", "payment_type", "VARCHAR(8) NULL");
+  await addColumnIfMissing("sales", "terms_days", "INT NULL");
+  await addColumnIfMissing("sales", "due_date", "DATE NULL");
+}
+
+// Checks what the staff typed. Blank terms or limit means cash / no limit; 0 is treated the same way.
+function cleanCustomer(body) {
+  const email = cleanText(body.email, 160);
+  const terms = body.defaultTermsDays === "" || body.defaultTermsDays == null ? 0 : Number(body.defaultTermsDays);
+  const limit = body.creditLimit === "" || body.creditLimit == null ? 0 : Number(body.creditLimit);
+  const error =
+    !cleanText(body.name, 150) ? "Customer name is required."
+    : email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? "Enter a valid email address."
+    : !Number.isInteger(terms) || terms < 0 || terms > 365 ? "Payment terms must be a whole number of days, 0 to 365."
+    : !Number.isFinite(limit) || limit < 0 || Math.round(limit * 100) !== limit * 100 ? "The credit limit must be an amount of 0 or more, with up to two decimals."
+    : null;
+  return {
+    error,
+    row: {
+      name: cleanText(body.name, 150),
+      contactPerson: cleanText(body.contactPerson, 120) || null,
+      phone: cleanText(body.phone, 40) || null,
+      email: email || null,
+      address: cleanText(body.address, 1000) || null,
+      tin: cleanText(body.tin, 40) || null,
+      notes: cleanText(body.notes, 1000) || null,
+      defaultTermsDays: terms || null,
+      creditLimit: limit || null,
+    },
+  };
+}
+
+function toCustomer(row) {
+  return {
+    id: row.id,
+    customerId: row.customer_code,
+    name: row.name,
+    contactPerson: row.contact_person || "",
+    phone: row.phone || "",
+    email: row.email || "",
+    address: row.address || "",
+    tin: row.tin || "",
+    notes: row.notes || "",
+    defaultTermsDays: row.default_terms_days ?? null,
+    creditLimit: row.credit_limit === null ? null : Number(row.credit_limit),
+    isActive: Number(row.is_active) === 1,
+  };
+}
+
+app.get(
+  "/api/customers",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const [rows] = await pool.query("SELECT * FROM customers ORDER BY name");
+    res.json(rows.map(toCustomer));
+  }),
+);
+
+app.get(
+  "/api/customers/:id",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const customerId = toPositiveInt(req.params.id);
+    const [[row]] = customerId ? await pool.query("SELECT * FROM customers WHERE id=?", [customerId]) : [[null]];
+    if (!row) return res.status(404).json({ error: "Customer not found." });
+    const [codes] = await pool.query(
+      `SELECT cc.item_id, cc.customer_item_code, i.name AS item_name
+       FROM customer_item_codes cc JOIN inventory i ON i.id = cc.item_id
+       WHERE cc.customer_id=? ORDER BY i.name`,
+      [customerId],
+    );
+    res.json({
+      ...toCustomer(row),
+      itemCodes: codes.map((c) => ({ itemId: c.item_id, itemName: c.item_name, customerItemCode: c.customer_item_code })),
+    });
+  }),
+);
+
+app.post(
+  "/api/customers",
+  ah(async (req, res) => {
+    const actor = await requireSignedIn(req, res);
+    if (!actor) return;
+    const { error, row } = cleanCustomer(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const out = await inTransaction(async (connection) => {
+      const [result] = await connection.query(
+        `INSERT INTO customers (customer_code, name, contact_person, phone, email, address, tin, notes, default_terms_days, credit_limit, created_by)
+         VALUES ('TMP', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [row.name, row.contactPerson, row.phone, row.email, row.address, row.tin, row.notes, row.defaultTermsDays, row.creditLimit, actor.username],
+      );
+      const code = `CUS-${String(result.insertId).padStart(4, "0")}`;
+      await connection.query("UPDATE customers SET customer_code=? WHERE id=?", [code, result.insertId]);
+      return { status: 201, body: { id: result.insertId, customerId: code } };
+    });
+    res.status(out.status).json(out.body);
+  }),
+);
+
+app.put(
+  "/api/customers/:id",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const customerId = toPositiveInt(req.params.id);
+    if (!customerId) return res.status(400).json({ error: "Invalid customer." });
+    const { error, row } = cleanCustomer(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const [result] = await pool.query(
+      `UPDATE customers SET name=?, contact_person=?, phone=?, email=?, address=?, tin=?, notes=?, default_terms_days=?, credit_limit=? WHERE id=?`,
+      [row.name, row.contactPerson, row.phone, row.email, row.address, row.tin, row.notes, row.defaultTermsDays, row.creditLimit, customerId],
+    );
+    if (result.affectedRows === 0) return res.status(404).json({ error: "Customer not found." });
+    res.json({ ok: true });
+  }),
+);
+
+app.patch(
+  "/api/customers/:id/status",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const customerId = toPositiveInt(req.params.id);
+    if (!customerId) return res.status(400).json({ error: "Invalid customer." });
+    const active = req.body?.isActive ? 1 : 0;
+    const [result] = await pool.query("UPDATE customers SET is_active=? WHERE id=?", [active, customerId]);
+    if (result.affectedRows === 0) return res.status(404).json({ error: "Customer not found." });
+    res.json({ ok: true, isActive: active === 1 });
+  }),
+);
+
+// A customer's own code for an item. One code per item and one item per code, for each customer.
+app.put(
+  "/api/customers/:id/item-codes/:itemId",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const customerId = toPositiveInt(req.params.id);
+    const itemId = normalizeItemId(req.params.itemId);
+    const code = cleanText(req.body?.customerItemCode, 64).toUpperCase();
+    if (!customerId || !itemId) return res.status(400).json({ error: "Choose a customer and an item." });
+    if (!code) return res.status(400).json({ error: "Enter the customer's item code." });
+    const [[clash]] = await pool.query(
+      "SELECT item_id FROM customer_item_codes WHERE customer_id=? AND customer_item_code=? AND item_id<>?",
+      [customerId, code, itemId],
+    );
+    if (clash) return res.status(409).json({ error: `The code ${code} is already used for another item by this customer.` });
+    await pool.query(
+      `INSERT INTO customer_item_codes (customer_id, item_id, customer_item_code) VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE customer_item_code=VALUES(customer_item_code)`,
+      [customerId, itemId, code],
+    );
+    res.json({ ok: true, itemId, customerItemCode: code });
+  }),
+);
+
+app.delete(
+  "/api/customers/:id/item-codes/:itemId",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const customerId = toPositiveInt(req.params.id);
+    const itemId = normalizeItemId(req.params.itemId);
+    await pool.query("DELETE FROM customer_item_codes WHERE customer_id=? AND item_id=?", [customerId, itemId]);
+    res.status(204).end();
   }),
 );
 
