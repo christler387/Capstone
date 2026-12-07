@@ -2674,9 +2674,7 @@ app.post(
     const [[taken]] = await pool.query("SELECT id FROM suppliers WHERE code_prefix=?", [codePrefix]);
     if (taken) return res.status(409).json({ error: `Code ${codePrefix} is already used by another supplier.` });
 
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
+    const out = await inTransaction(async (connection) => {
       const [result] = await connection.query(
         `INSERT INTO suppliers (name, contact_person, contact_number, email, address, notes, code_prefix, is_active, created_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2684,14 +2682,9 @@ app.post(
       );
       const supplierCode = `SUP-${String(result.insertId).padStart(4, "0")}`;
       await connection.query("UPDATE suppliers SET supplier_code=? WHERE id=?", [supplierCode, result.insertId]);
-      await connection.commit();
-      res.status(201).json({ id: result.insertId, supplierId: supplierCode });
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+      return { status: 201, body: { id: result.insertId, supplierId: supplierCode } };
+    });
+    res.status(out.status).json(out.body);
   }),
 );
 
@@ -2773,56 +2766,27 @@ app.post(
     if (!supplierId || !itemId) return res.status(400).json({ error: "Choose a supplier and an item." });
     if (!data.supplierItemCode) return res.status(400).json({ error: "Enter the supplier's item code." });
 
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
+    const out = await inTransaction(async (connection) => {
+      const fail = (status, error) => ({ rollback: true, status, body: { error } });
       const [[supplier]] = await connection.query("SELECT id FROM suppliers WHERE id=?", [supplierId]);
-      if (!supplier) {
-        await connection.rollback();
-        return res.status(404).json({ error: "Supplier not found." });
-      }
+      if (!supplier) return fail(404, "Supplier not found.");
       const [[item]] = await connection.query("SELECT id FROM inventory WHERE id=? FOR UPDATE", [itemId]);
-      if (!item) {
-        await connection.rollback();
-        return res.status(404).json({ error: "Item not found." });
-      }
-      // A supplier item code belongs to one supplier only: no other supplier can use it.
-      const [[sameCode]] = await connection.query(
-        "SELECT id FROM supplier_items WHERE supplier_item_code=?",
-        [data.supplierItemCode],
-      );
-      if (sameCode) {
-        await connection.rollback();
-        return res.status(409).json({ error: `The item code ${data.supplierItemCode} is already used by another supplier.` });
-      }
-      // One item has one supplier.
-      const [[sameItem]] = await connection.query(
-        "SELECT id FROM supplier_items WHERE item_id=?",
-        [itemId],
-      );
-      if (sameItem) {
-        await connection.rollback();
-        return res.status(409).json({ error: "This item already has a supplier. One item can have only one supplier; remove its current link first." });
-      }
+      if (!item) return fail(404, "Item not found.");
+      // A supplier item code belongs to one supplier only, and one item has one supplier.
+      const [[sameCode]] = await connection.query("SELECT id FROM supplier_items WHERE supplier_item_code=?", [data.supplierItemCode]);
+      if (sameCode) return fail(409, `The item code ${data.supplierItemCode} is already used by another supplier.`);
+      const [[sameItem]] = await connection.query("SELECT id FROM supplier_items WHERE item_id=?", [itemId]);
+      if (sameItem) return fail(409, "This item already has a supplier. One item can have only one supplier; remove its current link first.");
+
       const [result] = await connection.query(
         "INSERT INTO supplier_items (supplier_id, item_id, supplier_item_code) VALUES (?, ?, ?)",
         [supplierId, itemId, data.supplierItemCode],
       );
       // The supplier's code becomes the Item ID, unless another item already has that ID.
       const renamed = await renameItemId(connection, itemId, normalizeItemId(data.supplierItemCode));
-      await connection.commit();
-      res.status(201).json({
-        id: result.insertId,
-        itemId: renamed.id,
-        renamed: renamed.renamed,
-        note: renamed.reason || null,
-      });
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+      return { status: 201, body: { id: result.insertId, itemId: renamed.id, renamed: renamed.renamed, note: renamed.reason || null } };
+    });
+    res.status(out.status).json(out.body);
   }),
 );
 
@@ -2920,6 +2884,24 @@ app.get(
 
 // Moves an item to a new Item ID, with every record that refers to it, in the caller's transaction.
 // Returns renamed: false, with a reason, when the new ID is already used by another item.
+// Runs work in one database transaction. The work returns { status, body } and may set rollback: true
+// to undo its changes. Nothing is left half-saved if the work throws.
+async function inTransaction(work) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const outcome = await work(connection);
+    if (outcome.rollback) await connection.rollback();
+    else await connection.commit();
+    return outcome;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 async function renameItemId(connection, oldId, newId) {
   if (newId === oldId) return { id: oldId, renamed: false };
   const [[taken]] = await connection.query("SELECT id FROM inventory WHERE id=?", [newId]);
