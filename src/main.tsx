@@ -17,3 +17,6 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <App />
   </React.StrictMode>,
 );
+// The app has started: the start-up fallback and its one-time reload flag are no longer needed.
+document.body.setAttribute('data-app-ready', '');
+sessionStorage.removeItem('skyrun-reloaded');

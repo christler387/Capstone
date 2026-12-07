@@ -10166,3 +10166,8 @@ input[type='date']:focus, select:focus, textarea:focus {
 
 /* The logo is a picture element: the white mark is used in dark mode, so no colour filter touches its transparent edges. */
 picture { display: contents; }
+
+/* Start-up text shown before the app loads, and for search engines and AI agents. */
+.public-intro { max-width: 640px; margin: 0 auto; padding: 32px 24px; line-height: 1.5; }
+.public-intro h1 { font-size: 1.75rem; margin: 0 0 8px; }
+.public-intro h2 { font-size: 1.1rem; margin: 20px 0 6px; }

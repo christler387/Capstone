@@ -7,6 +7,13 @@
     <meta name="description" content="Skyrun AutoSupply: warehouse inventory, stock in and out, stock card, sales and profit, suppliers and the warehouse map." />
     <link rel="canonical" href="https://skyrun.site/" />
     <title>SKYRUN | AUTO SUPPLY MANAGEMENT</title>
+    <style>
+      html, body { margin: 0; background: #f7f3eb; color: #203047; font-family: system-ui, sans-serif; }
+      @media (prefers-color-scheme: dark) { html, body { background: #15171c; color: #e7ebf2; } }
+      .boot-error { max-width: 420px; margin: 20vh auto; padding: 24px; text-align: center; }
+      .boot-error button { margin-top: 12px; padding: 10px 18px; font: inherit; border-radius: 8px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
+    </style>
+    <script src="/boot.js" defer></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -67,6 +74,11 @@
         </ul>
         <p>For AI agents: <a href="/llms.txt">site summary (llms.txt)</a>, <a href="/index.md">Markdown version of this page</a>, <a href="/sitemap.xml">sitemap</a>.</p>
       </main>
+    </div>
+    <div class="boot-error" id="boot-error" hidden>
+      <p>The app did not finish loading.</p>
+      <p>Check your connection, then try again.</p>
+      <button type="button" id="boot-retry">Try again</button>
     </div>
     <noscript>Skyrun AutoSupply needs JavaScript to show the sign-in form.</noscript>
     <script type="module" src="/src/main.tsx"></script>
