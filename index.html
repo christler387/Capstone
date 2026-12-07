@@ -10,6 +10,7 @@
     <style>
       html, body { margin: 0; background: #f7f3eb; color: #203047; font-family: system-ui, sans-serif; }
       @media (prefers-color-scheme: dark) { html, body { background: #15171c; color: #e7ebf2; } }
+      .app-loading { display: grid; justify-items: center; gap: 12px; padding-top: 30vh; opacity: 0.7; font-size: 0.95rem; }
       .boot-error { max-width: 420px; margin: 20vh auto; padding: 24px; text-align: center; }
       .boot-error button { margin-top: 12px; padding: 10px 18px; font: inherit; border-radius: 8px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
     </style>
@@ -57,6 +58,16 @@
   </head>
   <body>
     <div id="root">
+      <div class="app-loading" role="status" aria-live="polite">
+        <p>Loading Skyrun AutoSupply…</p>
+      </div>
+    </div>
+    <div class="boot-error" id="boot-error" hidden>
+      <p>The app did not finish loading.</p>
+      <p>Check your connection, then try again.</p>
+      <button type="button" id="boot-retry">Try again</button>
+    </div>
+    <noscript>
       <main class="public-intro">
         <h1>Skyrun AutoSupply</h1>
         <p>Warehouse and inventory management for Skyrun auto parts. Staff and administrators record stock in and stock out, follow each item's stock card, track sales and profit, manage suppliers, and locate items on the warehouse map.</p>
@@ -74,13 +85,7 @@
         </ul>
         <p>For AI agents: <a href="/llms.txt">site summary (llms.txt)</a>, <a href="/index.md">Markdown version of this page</a>, <a href="/sitemap.xml">sitemap</a>.</p>
       </main>
-    </div>
-    <div class="boot-error" id="boot-error" hidden>
-      <p>The app did not finish loading.</p>
-      <p>Check your connection, then try again.</p>
-      <button type="button" id="boot-retry">Try again</button>
-    </div>
-    <noscript>Skyrun AutoSupply needs JavaScript to show the sign-in form.</noscript>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
