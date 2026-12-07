@@ -69,6 +69,7 @@ const BASE_CSS = `
   .sign { border-top: 1px solid #000; min-width: 180px; padding-top: 4px; text-align: center; }
   .void { position: absolute; top: 40%; left: 10%; font-size: 64pt; font-weight: 700; color: rgba(0,0,0,0.12); transform: rotate(-20deg); }
   .muted { color: #333; }
+  .nw { white-space: nowrap; }
   .stmt-title { font-size: 13pt; font-weight: 700; margin: 14px 0 6px; }
 `;
 
@@ -76,7 +77,7 @@ const PAGE_CSS: Record<PaperSize, string> = {
   A4: '@page { size: A4; margin: 12mm; } .paper-a4 .doc { font-size: 11pt; }',
   HALF: '@page { size: A5 landscape; margin: 8mm; } .paper-half body { font-size: 9.5pt; } .paper-half .doc-company { font-size: 12pt; }',
   RECEIPT80:
-    '@page { size: 80mm auto; margin: 3mm; } .paper-receipt80 body { font-size: 9pt; width: 74mm; } .paper-receipt80 .doc-head { flex-direction: column; } .paper-receipt80 .doc-title { text-align: left; } .paper-receipt80 th, .paper-receipt80 td { padding: 3px 2px; }',
+    '@page { size: 80mm 200mm; margin: 3mm; } .paper-receipt80 body { font-size: 9pt; width: 74mm; } .paper-receipt80 .doc-head { flex-direction: column; } .paper-receipt80 .doc-title { text-align: left; } .paper-receipt80 th, .paper-receipt80 td { padding: 3px 2px; }',
 };
 
 // Opens the window straight away, so the browser lets it open even though the data loads afterwards.
@@ -158,7 +159,7 @@ export function salesDocumentBody(doc: SalesDocument): string {
     <section class="doc-bill">
       <div class="label">Sold to</div>
       ${customer
-        ? `<div><strong>${esc(customer.name)}</strong>${customer.id ? ` · ${esc(customer.id)}` : ''}</div>
+        ? `<div><strong>${esc(customer.name)}</strong>${customer.id ? ` · <span class="nw">${esc(customer.id)}</span>` : ''}</div>
            ${customer.address ? `<div>${esc(customer.address)}</div>` : ''}
            ${customer.tin ? `<div>TIN ${esc(customer.tin)}</div>` : ''}
            ${customer.contact || customer.phone ? `<div>${esc(customer.contact)} ${esc(customer.phone)}</div>` : ''}`
@@ -215,7 +216,7 @@ export function receiptBody(r: PaymentReceiptData): string {
       </div>
     </header>
     <section class="doc-bill">
-      <div><strong>${esc(r.customer.name)}</strong>${r.customer.id ? ` · ${esc(r.customer.id)}` : ''}</div>
+      <div><strong>${esc(r.customer.name)}</strong>${r.customer.id ? ` · <span class="nw">${esc(r.customer.id)}</span>` : ''}</div>
       ${r.customer.tin ? `<div>TIN ${esc(r.customer.tin)}</div>` : ''}
     </section>
     <table>
@@ -267,7 +268,7 @@ export function statementBody(s: StatementData): string {
       </div>
     </header>
     <section class="doc-bill">
-      <div><strong>${esc(s.customer.name)}</strong>${s.customer.id ? ` · ${esc(s.customer.id)}` : ''}</div>
+      <div><strong>${esc(s.customer.name)}</strong>${s.customer.id ? ` · <span class="nw">${esc(s.customer.id)}</span>` : ''}</div>
       ${s.customer.address ? `<div>${esc(s.customer.address)}</div>` : ''}
       ${s.customer.tin ? `<div>TIN ${esc(s.customer.tin)}</div>` : ''}
     </section>
