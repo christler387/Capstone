@@ -6474,13 +6474,10 @@ input[type='date']:focus, select:focus, textarea:focus {
 
 
 .login-logo-mark {
-  width: 60px;
-  height: 40px;
+  width: 56px;
+  height: 56px;
   margin: 0;
   object-fit: contain;
-  
-  filter: contrast(10);
-  mix-blend-mode: multiply;
 }
 
 
