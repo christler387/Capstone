@@ -4288,6 +4288,31 @@ async function createCustomerTables() {
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
   ) ${tableOptions}`);
+  // A customers table made by an earlier version is kept as it is (CREATE TABLE IF NOT EXISTS skips it),
+  // so any column it lacks is added here. The code is filled in for existing rows, then made unique.
+  for (const [column, definition] of [
+    ["customer_code", "VARCHAR(16) NULL"],
+    ["name", "VARCHAR(150) NULL"],
+    ["contact_person", "VARCHAR(120) NULL"],
+    ["phone", "VARCHAR(40) NULL"],
+    ["email", "VARCHAR(160) NULL"],
+    ["address", "TEXT NULL"],
+    ["tin", "VARCHAR(40) NULL"],
+    ["notes", "TEXT NULL"],
+    ["default_terms_days", "INT NULL"],
+    ["credit_limit", "DECIMAL(14,2) NULL"],
+    ["is_active", "TINYINT(1) NOT NULL DEFAULT 1"],
+    ["created_by", "VARCHAR(64) NULL"],
+    ["created_at", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP"],
+    ["updated_at", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"],
+  ]) {
+    await addColumnIfMissing("customers", column, definition);
+  }
+  await pool.query(
+    "UPDATE customers SET customer_code = CONCAT('CUS-', LPAD(id, 4, '0')) WHERE customer_code IS NULL OR customer_code = ''",
+  );
+  await addIndexIfMissing("customers", "uq_customers_code", "customer_code", true);
+
   await pool.query(`CREATE TABLE IF NOT EXISTS customer_item_codes (
     id INT AUTO_INCREMENT PRIMARY KEY,
     customer_id INT NOT NULL,
