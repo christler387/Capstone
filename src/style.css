@@ -9961,3 +9961,5 @@ tr.is-void td { opacity: 0.5; text-decoration: line-through; }
 @media (max-width: 600px) {
   .cus-due-item { flex-direction: column; align-items: flex-start; }
 }
+
+.stk-code-input { width: 100%; min-width: 110px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border, rgba(127, 127, 127, 0.35)); background: inherit; color: inherit; text-transform: uppercase; }

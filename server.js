@@ -3038,8 +3038,8 @@ app.post(
     const rawLines = Array.isArray(body.lines) ? body.lines : [];
     const customerId = body.customerId ? toPositiveInt(body.customerId) : null;
     if (body.customerId && !customerId) return res.status(400).json({ error: "Choose a valid customer." });
-    const docType = body.docType === "DR" ? "DR" : "SI";
-    const paymentType = docType === "SI" && body.paymentType === "TERM" ? "TERM" : "CASH";
+    const docType = body.docType === "SI" ? "SI" : "DR";
+    const paymentType = body.paymentType === "TERM" ? "TERM" : "CASH";
     if (paymentType === "TERM" && !customerId) return res.status(400).json({ error: "Choose a customer for a sale on terms." });
     const overrideCreditLimit = body.overrideCreditLimit === true;
     if (!batchId) return res.status(400).json({ error: "Missing sale batch ID." });
@@ -3051,6 +3051,7 @@ app.post(
       itemId: normalizeItemId(line?.itemId),
       quantity: Number(line?.quantity),
       unitPrice: Number(line?.unitPrice),
+      customerCode: cleanText(line?.customerCode, 64) || null,
     }));
     for (const line of lines) {
       if (!line.itemId) return res.status(400).json({ error: "Every line needs an item." });
@@ -3162,13 +3163,13 @@ app.post(
           await connection.query(
             `INSERT INTO sales (id, batch_id, movement_id, item_id, item_name, part_number, quantity, unit_cost, unit_price,
                total_cost, total_sales, gross_profit, customer, reference, txn_date, txn_time, recorded_by, status,
-               customer_id, doc_type, payment_type, terms_days, due_date)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?)`,
+               customer_id, doc_type, payment_type, terms_days, due_date, customer_item_code)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'COMPLETED', ?, ?, ?, ?, ?, ?)`,
             [
               `${batchId}-${index + 1}`, batchId, movementId, line.itemId, item.name, item.part_number || null,
               line.quantity, unitCost, round2(line.unitPrice), totalCost, totalSales, grossProfit,
               reference, localDateString(now), localDateTimeString(now), actor.username,
-              customerId, docType, paymentType, terms, dueDate,
+              customerId, docType, paymentType, terms, dueDate, line.customerCode,
             ],
           );
           saved.push({ itemId: line.itemId, quantity: line.quantity, totalSales, totalCost, grossProfit });
@@ -3189,6 +3190,12 @@ app.post(
 
 // Admin reports. Staff can record sales but cannot read the totals.
 const SALES_DATE = (value) => (isIsoDate(value) ? value : "");
+
+// A credit sale counts only when the invoice is fully paid, so it is not in the totals on the day it was ordered.
+const SETTLED_SALE_SQL = `(sales.payment_type IS NULL OR sales.payment_type <> 'TERM' OR sales.batch_id IN (
+  SELECT a.sale_batch_id FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+  WHERE p.voided_at IS NULL GROUP BY a.sale_batch_id
+  HAVING SUM(a.amount) >= (SELECT COALESCE(SUM(x.total_sales), 0) FROM sales x WHERE x.batch_id = a.sale_batch_id AND x.status <> 'VOIDED') - 0.005))`;
 
 function salesRangeWhere(query) {
   const from = SALES_DATE(query.from);
@@ -3235,7 +3242,7 @@ app.get(
       params.push(...values, ...values, ...values, ...values);
     }
     const [[totals]] = await pool.query(
-      `SELECT ${columns.join(", ")} FROM sales WHERE status = 'COMPLETED' AND txn_date >= ?`,
+      `SELECT ${columns.join(", ")} FROM sales WHERE status = 'COMPLETED' AND ${SETTLED_SALE_SQL} AND txn_date >= ?`,
       [...params, floor],
     );
     // Stock-outs recorded before sales tracking have no selling price. They are counted, not guessed.
@@ -3275,7 +3282,7 @@ app.get(
     const [rows] = await pool.query(
       `SELECT DATE_FORMAT(txn_date, ?) AS period, SUM(total_sales) AS sales, SUM(total_cost) AS cogs,
               SUM(gross_profit) AS profit, SUM(quantity) AS units
-       FROM sales WHERE ${where}
+       FROM sales WHERE ${where} AND ${SETTLED_SALE_SQL}
        GROUP BY period ORDER BY period LIMIT 400`,
       [format, ...params],
     );
@@ -3299,7 +3306,7 @@ app.get(
     const [rows] = await pool.query(
       `SELECT item_id, MAX(item_name) AS item_name, SUM(quantity) AS units, SUM(total_sales) AS sales,
               SUM(gross_profit) AS profit
-       FROM sales WHERE ${where}
+       FROM sales WHERE ${where} AND ${SETTLED_SALE_SQL}
        GROUP BY item_id ORDER BY units DESC, sales DESC LIMIT 10`,
       params,
     );
@@ -4383,6 +4390,7 @@ async function createCustomerTables() {
   await addColumnIfMissing("sales", "payment_type", "VARCHAR(8) NULL");
   await addColumnIfMissing("sales", "terms_days", "INT NULL");
   await addColumnIfMissing("sales", "due_date", "DATE NULL");
+  await addColumnIfMissing("sales", "customer_item_code", "VARCHAR(64) NULL");
 }
 
 // Term invoices of a customer, each with what is paid, what is still owed, and its status.
@@ -4393,7 +4401,7 @@ async function customerInvoices(db, customerId, soonDays = 7) {
             DATE_FORMAT(MIN(s.txn_date), '%Y-%m-%d') AS invoice_date, MAX(s.terms_days) AS terms_days,
             DATE_FORMAT(MAX(s.due_date), '%Y-%m-%d') AS due_date, SUM(s.total_sales) AS total
      FROM sales s
-     WHERE s.customer_id=? AND s.status='COMPLETED' AND s.payment_type='TERM' AND s.doc_type='SI'
+     WHERE s.customer_id=? AND s.status='COMPLETED' AND s.payment_type='TERM'
      GROUP BY s.batch_id`,
     [customerId],
   );
@@ -4842,7 +4850,7 @@ app.get(
     const [rows] = await pool.query(
       `SELECT s.item_id, s.item_name, s.quantity, s.unit_price, s.total_sales, s.reference, s.doc_type, s.payment_type,
               s.terms_days, DATE_FORMAT(s.txn_date, '%Y-%m-%d') AS txn_date, DATE_FORMAT(s.due_date, '%Y-%m-%d') AS due_date,
-              s.recorded_by, s.status, s.customer_id, cc.customer_item_code
+              s.recorded_by, s.status, s.customer_id, COALESCE(s.customer_item_code, cc.customer_item_code) AS customer_item_code
        FROM sales s
        LEFT JOIN customer_item_codes cc ON cc.customer_id = s.customer_id AND cc.item_id = s.item_id
        WHERE s.batch_id=? ORDER BY s.id`,

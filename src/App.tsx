@@ -821,7 +821,7 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
           />
         );
       case 'customers':
-        return <Customers inventory={inventory} onOpenStockCard={handleOpenStockCard} userRole={userRole} />;
+        return <Customers onOpenStockCard={handleOpenStockCard} userRole={userRole} />;
       case 'sales':
         return <Sales userRole={userRole} />;
       case 'stock-in-history':

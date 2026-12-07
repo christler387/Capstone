@@ -120,7 +120,11 @@ export const Stock: React.FC<StockProps> = ({
   // Stock out to a customer: who, which document, and on what terms.
   const [customers, setCustomers] = useState<{ id: number; customerId: string; name: string; defaultTermsDays: number | null }[]>([]);
   const [saleCustomer, setSaleCustomer] = useState('');
-  const [saleDocType, setSaleDocType] = useState<'SI' | 'DR'>('SI');
+  // Every stock-out is a delivery receipt. It is printed on carbon paper, so it doubles as the sales invoice.
+  const saleDocType = 'DR' as const;
+  // The customer's saved code for each item, and what is typed on this sale for each line.
+  const [customerCodes, setCustomerCodes] = useState<Record<string, string>>({});
+  const [lineCodes, setLineCodes] = useState<Record<string, string>>({});
   const [salePayment, setSalePayment] = useState<'CASH' | 'TERM'>('CASH');
   const [saleTerms, setSaleTerms] = useState('');
   const [saleDue, setSaleDue] = useState('');
@@ -131,6 +135,25 @@ export const Stock: React.FC<StockProps> = ({
   useEffect(() => {
     void loadSaleNumber(saleDocType);
   }, [saleDocType]);
+
+  // The customer's saved codes pre-fill the code boxes. Each one can still be typed over on the sale.
+  useEffect(() => {
+    if (!saleCustomer) {
+      setCustomerCodes({});
+      return;
+    }
+    let active = true;
+    apiRequest<{ itemCodes: { itemId: string; customerItemCode: string }[] }>(`/customers/${saleCustomer}`)
+      .then((detail) => {
+        if (active) setCustomerCodes(Object.fromEntries(detail.itemCodes.map((c) => [c.itemId, c.customerItemCode])));
+      })
+      .catch(() => {
+        if (active) setCustomerCodes({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [saleCustomer]);
 
   const [stockInSupplierId, setStockInSupplierId] = useState('');
   // Lines already recorded on the invoice number typed above, so the sheet reads as the whole invoice.
@@ -371,7 +394,7 @@ export const Stock: React.FC<StockProps> = ({
     setIsRecording(true);
     setError(null);
     try {
-      const onTerms = Boolean(saleCustomer) && saleDocType === 'SI' && salePayment === 'TERM';
+      const onTerms = Boolean(saleCustomer) && salePayment === 'TERM';
       const docNoSent = saleReference.trim();
       const docTypeSent = saleDocType;
       const customerSent = saleCustomer;
@@ -380,7 +403,12 @@ export const Stock: React.FC<StockProps> = ({
         body: JSON.stringify({
           batchId: saleBatchId.current,
           reference: saleReference.trim(),
-          lines: lines.map((line) => ({ itemId: line.itemId, quantity: line.qty, unitPrice: Number(sellPrices[line.itemId]) })),
+          lines: lines.map((line) => ({
+            itemId: line.itemId,
+            quantity: line.qty,
+            unitPrice: Number(sellPrices[line.itemId]),
+            customerCode: (lineCodes[line.itemId] ?? customerCodes[line.itemId] ?? '').trim() || undefined,
+          })),
           customerId: saleCustomer ? Number(saleCustomer) : null,
           docType: saleDocType,
           paymentType: onTerms ? 'TERM' : 'CASH',
@@ -393,6 +421,7 @@ export const Stock: React.FC<StockProps> = ({
       setSalePayment('CASH');
       setSaleTerms('');
       setSaleDue('');
+      setLineCodes({});
       saleBatchId.current = null;
       setSheets((prev) => ({ ...prev, out: [] }));
       setSellPrices({});
@@ -640,6 +669,7 @@ export const Stock: React.FC<StockProps> = ({
                   setSalePayment(c?.defaultTermsDays ? 'TERM' : 'CASH');
                   setSaleTerms(c?.defaultTermsDays ? String(c.defaultTermsDays) : '');
                   setSaleDue('');
+                  setLineCodes({});
                 }}
               >
                 <option value="">Walk-in / cash customer</option>
@@ -648,14 +678,7 @@ export const Stock: React.FC<StockProps> = ({
                 ))}
               </select>
             </label>
-            <label className="stk-sale-field">
-              <span>Document</span>
-              <select value={saleDocType} onChange={(e) => setSaleDocType(e.target.value as 'SI' | 'DR')}>
-                <option value="SI">Sales invoice</option>
-                <option value="DR">Delivery receipt</option>
-              </select>
-            </label>
-            {saleCustomer && saleDocType === 'SI' && (
+            {saleCustomer && (
               <label className="stk-sale-field">
                 <span>Payment</span>
                 <select value={salePayment} onChange={(e) => setSalePayment(e.target.value as 'CASH' | 'TERM')}>
@@ -664,7 +687,7 @@ export const Stock: React.FC<StockProps> = ({
                 </select>
               </label>
             )}
-            {saleCustomer && saleDocType === 'SI' && salePayment === 'TERM' && (
+            {saleCustomer && salePayment === 'TERM' && (
               <>
                 <label className="stk-sale-field">
                   <span>Terms (days)</span>
@@ -720,6 +743,7 @@ export const Stock: React.FC<StockProps> = ({
                     <th scope="col" className="num">Profit</th>
                   </>
                 )}
+                {!isIn && saleCustomer && <th scope="col">Customer code</th>}
                 <th scope="col" className="num">After</th>
                 <th scope="col" aria-label="Remove line" />
               </tr>
@@ -874,6 +898,18 @@ export const Stock: React.FC<StockProps> = ({
                           {sellPrice > 0 && line.qty > 0 ? formatPeso(saleProfit) : '—'}
                         </td>
                       </>
+                    )}
+                    {!isIn && saleCustomer && (
+                      <td data-label="Customer code">
+                        <input
+                          className="stk-code-input"
+                          aria-label={`Customer's code for ${item?.name ?? line.itemId}`}
+                          placeholder="Their code"
+                          maxLength={64}
+                          value={lineCodes[line.itemId] ?? customerCodes[line.itemId] ?? ''}
+                          onChange={(event) => setLineCodes((prev) => ({ ...prev, [line.itemId]: event.target.value }))}
+                        />
+                      </td>
                     )}
                     <td className="num" data-label="After">
                       {line.qty > 0 ? (

@@ -81,6 +81,12 @@ const paymentStateOf = (sale: SaleRecord, today: string): PaymentState => {
   return sale.batchPaid > 0 ? 'PARTIAL' : 'UNPAID';
 };
 
+// Only cash sales and fully paid credit sales count in the totals.
+const isSettledSale = (sale: SaleRecord) => {
+  const state = paymentStateOf(sale, isoDate(new Date()));
+  return state === 'CASH' || state === 'PAID';
+};
+
 interface SalesProps {
   userRole: UserRole;
 }
@@ -217,7 +223,7 @@ export const Sales: React.FC<SalesProps> = ({ userRole }) => {
   const historyTotals = useMemo(
     () =>
       visibleHistory.reduce(
-        (sum, r) => (r.status === 'VOIDED' ? sum : {
+        (sum, r) => (r.status === 'VOIDED' || !isSettledSale(r) ? sum : {
           sales: sum.sales + r.totalSales,
           cost: sum.cost + r.totalCost,
           profit: sum.profit + r.grossProfit,

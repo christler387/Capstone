@@ -1,6 +1,6 @@
 import { askConfirm, askText } from './AppDialog';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Item, UserRole } from '../types';
+import { UserRole } from '../types';
 import { apiRequest } from '../apiClient';
 import { Modal } from './Modal';
 import { PaymentReceiptData, SalesDocument, StatementData, printFromApi, receiptBody, salesDocumentBody, statementBody } from '../printDocs';
@@ -72,8 +72,7 @@ const EMPTY_SETTINGS: SettingsForm = { reminderDays: '7', companyName: '', compa
 const EMPTY_FORM = { name: '', contactPerson: '', phone: '', email: '', address: '', tin: '', notes: '', defaultTermsDays: '', creditLimit: '' };
 const money = (value: number) => `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: string) => void; userRole?: UserRole }> = ({
-  inventory,
+export const Customers: React.FC<{ onOpenStockCard: (itemId: string) => void; userRole?: UserRole }> = ({
   onOpenStockCard,
   userRole,
 }) => {
@@ -96,10 +95,6 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const [isCodeOpen, setIsCodeOpen] = useState(false);
-  const [codeForm, setCodeForm] = useState({ itemId: '', customerItemCode: '' });
-  const [itemSearch, setItemSearch] = useState('');
-  const [codeError, setCodeError] = useState<string | null>(null);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsForm, setSettingsForm] = useState<SettingsForm>(EMPTY_SETTINGS);
@@ -257,23 +252,6 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
     }
   };
 
-  const saveCode = async () => {
-    if (!detail) return;
-    setCodeError(null);
-    if (!codeForm.itemId) return setCodeError('Choose an inventory item.');
-    if (!codeForm.customerItemCode.trim()) return setCodeError("Enter the customer's item code.");
-    try {
-      await apiRequest(`/customers/${detail.id}/item-codes/${encodeURIComponent(codeForm.itemId)}`, {
-        method: 'PUT',
-        body: JSON.stringify({ customerItemCode: codeForm.customerItemCode }),
-      });
-      setIsCodeOpen(false);
-      await loadDetail(detail.id);
-    } catch (err) {
-      setCodeError(err instanceof Error ? err.message : 'Could not save the code.');
-    }
-  };
-
   const removeCode = async (itemId: string, itemName: string) => {
     if (!detail) return;
     if (!(await askConfirm(`Remove the code for ${itemName}? The inventory item is not deleted.`))) return;
@@ -307,14 +285,6 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
       setError(err instanceof Error ? err.message : 'Could not void the payment.');
     }
   };
-
-  const pickableItems = useMemo(() => {
-    const query = itemSearch.trim().toLowerCase();
-    return inventory
-      .filter((i) => !query || `${i.id} ${i.name}`.toLowerCase().includes(query))
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .slice(0, 50);
-  }, [inventory, itemSearch]);
 
   return (
     <div className="content-section sup">
@@ -518,9 +488,6 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
               <div className="sup-items-head">
                 <h4>Their item codes <span className="sup-muted">({detail.itemCodes.length})</span></h4>
                 <div className="sup-items-head-actions">
-                  <button type="button" className="sup-btn is-ghost" onClick={() => { setCodeForm({ itemId: '', customerItemCode: '' }); setItemSearch(''); setCodeError(null); setIsCodeOpen(true); }}>
-                    <i className="bx bx-link" aria-hidden="true"></i> Add code
-                  </button>
                 </div>
               </div>
               {detail.itemCodes.length === 0 ? (
@@ -711,44 +678,6 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
         </div>
       </Modal>
 
-      <Modal
-        isOpen={isCodeOpen}
-        onClose={() => setIsCodeOpen(false)}
-        title={`Customer code for ${detail?.name ?? 'customer'}`}
-        footer={
-          <div className="sup-modal-actions">
-            <button type="button" className="sup-btn is-ghost" onClick={() => setIsCodeOpen(false)}>Cancel</button>
-            <button type="button" className="sup-btn is-primary" onClick={saveCode}>Save code</button>
-          </div>
-        }
-      >
-        <div className="sup-form">
-          {codeError && <div className="sup-alert" role="alert">{codeError}</div>}
-          <div className="sup-field">
-            <span>Inventory item</span>
-            <input type="search" placeholder="Search item by ID or name" value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} />
-            <div className="sup-pick-list" role="listbox" aria-label="Inventory items">
-              {pickableItems.map((i) => (
-                <button
-                  type="button"
-                  key={i.id}
-                  role="option"
-                  aria-selected={codeForm.itemId === i.id}
-                  className={`sup-pick-row ${codeForm.itemId === i.id ? 'is-selected' : ''}`}
-                  onClick={() => setCodeForm((f) => ({ ...f, itemId: i.id }))}
-                >
-                  <span className="sup-code">{i.id}</span>
-                  <span>{i.name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <label className="sup-field">
-            <span>This customer's code for it *</span>
-            <input value={codeForm.customerItemCode} onChange={(e) => setCodeForm((f) => ({ ...f, customerItemCode: e.target.value.toUpperCase() }))} placeholder="e.g. ABC-123" />
-          </label>
-        </div>
-      </Modal>
     </div>
   );
 };
