@@ -3326,6 +3326,9 @@ const saleRow = (row) => ({
   docType: row.doc_type || "SI",
   paymentType: row.payment_type || "CASH",
   dueDate: row.due_date_str || null,
+  // The whole invoice: what it totals and how much has been paid against it so far.
+  batchTotal: round2(row.batch_total ?? 0),
+  batchPaid: round2(row.batch_paid ?? 0),
   batchId: row.batch_id,
   itemId: row.item_id,
   itemName: row.item_name,
@@ -3365,7 +3368,11 @@ app.get(
               reference, customer, item_id, item_name, quantity, unit_cost, unit_price, total_cost, total_sales,
               gross_profit, recorded_by, status, batch_id, customer_id, doc_type, payment_type,
               DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date_str,
-              (SELECT name FROM customers WHERE id = sales.customer_id) AS customer_name
+              (SELECT name FROM customers WHERE id = sales.customer_id) AS customer_name,
+              (SELECT COALESCE(SUM(a.amount), 0) FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+                 WHERE a.sale_batch_id = sales.batch_id AND p.voided_at IS NULL) AS batch_paid,
+              (SELECT COALESCE(SUM(s2.total_sales), 0) FROM sales s2
+                 WHERE s2.batch_id = sales.batch_id AND s2.status <> 'VOIDED') AS batch_total
        FROM sales WHERE ${clauses.join(" AND ")}
        ORDER BY txn_time DESC, id DESC LIMIT 500`,
       extra,

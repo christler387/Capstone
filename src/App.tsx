@@ -770,7 +770,7 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
             />
           );
         }
-        return <Dashboard summary={summary} movements={movements} onGoToStock={handleGoToStock} />;
+        return <Dashboard summary={summary} movements={movements} onGoToStock={handleGoToStock} onGoToCustomers={() => setCurrentSection('customers')} />;
       case 'inventory': 
         return (
           <Inventory 

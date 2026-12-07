@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Item, UserRole } from '../types';
 import { apiRequest } from '../apiClient';
 import { Modal } from './Modal';
+import { PaymentReceiptData, SalesDocument, StatementData, printFromApi, receiptBody, salesDocumentBody, statementBody } from '../printDocs';
 
 // Customers: who we sell to, their payment terms and credit limit, and the code each one uses for our items.
 // The layout follows the Supplier page.
@@ -197,6 +198,33 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
       setSettingsSaving(false);
     }
   };
+
+  // Printing: the window opens at once and the document loads into it. Errors appear in the page banner.
+  const runPrint = (task: Promise<void>) => task.catch((err: Error) => setError(err.message));
+
+  const printInvoice = (invoice: Invoice) =>
+    runPrint(printFromApi<SalesDocument>(
+      invoice.docNo.startsWith('DR') ? 'DR' : 'SI',
+      `/documents/sales/${encodeURIComponent(invoice.batchId)}`,
+      invoice.docNo,
+      (doc) => salesDocumentBody(doc),
+    ));
+
+  const printReceipt = (payment: Payment) =>
+    runPrint(printFromApi<PaymentReceiptData>(
+      'RECEIPT',
+      `/payments/${encodeURIComponent(payment.id)}/receipt`,
+      `Receipt ${payment.id}`,
+      (data) => receiptBody(data),
+    ));
+
+  const printStatement = (customer: CustomerDetail) =>
+    runPrint(printFromApi<StatementData>(
+      'STATEMENT',
+      `/customers/${customer.id}/statement`,
+      `Statement ${customer.name}`,
+      (data) => statementBody(data),
+    ));
 
   const saveCustomer = async () => {
     setFormError(null);
@@ -415,6 +443,9 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
               <div className="sup-items-head">
                 <h4>Invoices <span className="sup-muted">({invoices.length})</span></h4>
                 <div className="sup-items-head-actions">
+                  <button type="button" className="sup-btn is-ghost" onClick={() => printStatement(detail)}>
+                    <i className="bx bx-printer" aria-hidden="true"></i> Statement
+                  </button>
                   <button type="button" className="sup-btn is-primary" onClick={() => { setPayError(null); setIsPayOpen(true); }} disabled={detail.balance <= 0}>
                     <i className="bx bx-money" aria-hidden="true"></i> Record payment
                   </button>
@@ -426,7 +457,7 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
                 <div className="sup-table-wrap">
                   <table className="sup-table">
                     <thead>
-                      <tr><th>Invoice</th><th>Date</th><th>Due</th><th className="num">Total</th><th className="num">Balance</th><th>Status</th></tr>
+                      <tr><th>Invoice</th><th>Date</th><th>Due</th><th className="num">Total</th><th className="num">Balance</th><th>Status</th><th aria-label="Actions" /></tr>
                     </thead>
                     <tbody>
                       {invoices.map((i) => (
@@ -437,6 +468,11 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
                           <td className="num">{money(i.total)}</td>
                           <td className="num">{money(i.balance)}</td>
                           <td><span className={`sup-status cus-status-${i.status.toLowerCase()}`}>{STATUS_LABEL[i.status]}</span></td>
+                          <td className="sup-actions">
+                            <button type="button" className="sup-icon" aria-label={`Print ${i.docNo}`} title="Print" onClick={() => printInvoice(i)}>
+                              <i className="bx bx-printer" aria-hidden="true"></i>
+                            </button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -463,6 +499,9 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
                           <td>{METHODS[p.method] ?? p.method}</td>
                           <td><span className="sup-muted sup-small">{p.referenceNo || '—'}</span></td>
                           <td className="sup-actions">
+                            <button type="button" className="sup-icon" aria-label="Print receipt" title="Print receipt" onClick={() => printReceipt(p)}>
+                              <i className="bx bx-printer" aria-hidden="true"></i>
+                            </button>
                             {p.voided ? <span className="sup-muted sup-small">Voided: {p.voidReason}</span> : isAdmin && (
                               <button type="button" className="sup-icon is-danger" aria-label="Void payment" onClick={() => voidPayment(p)}>
                                 <i className="bx bx-block" aria-hidden="true"></i>

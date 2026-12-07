@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { InventorySummary, Movement } from '../types';
+import { useReceivableAlerts } from '../useReceivableAlerts';
+import { money } from '../printDocs';
 
 // An item that needs ordering, as the server summarises it.
 export type AlertItem = InventorySummary['lowStock'][number];
@@ -28,9 +30,11 @@ interface CriticalAlertsProps {
   criticalItems: AlertItem[];
   movements: Movement[];
   onOpenItem: (id: string) => void;
+  onOpenCustomers?: () => void;
 }
 
-export const CriticalAlerts: React.FC<CriticalAlertsProps> = ({ criticalItems, onOpenItem }) => {
+export const CriticalAlerts: React.FC<CriticalAlertsProps> = ({ criticalItems, onOpenItem, onOpenCustomers }) => {
+  const paymentAlerts = useReceivableAlerts();
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [seen, setSeen] = useState<string[]>(readSeen);
@@ -87,7 +91,8 @@ export const CriticalAlerts: React.FC<CriticalAlertsProps> = ({ criticalItems, o
   };
 
   const sorted = [...criticalItems].sort((a, b) => a.quantity - b.quantity || a.name.localeCompare(b.name));
-  const count = criticalItems.length;
+  const stockCount = criticalItems.length;
+  const count = stockCount + paymentAlerts.length;
 
   return (
     <div
@@ -122,16 +127,21 @@ export const CriticalAlerts: React.FC<CriticalAlertsProps> = ({ criticalItems, o
             <p className="crit-panel-sub">
               {count === 0
                 ? 'Nothing needs attention right now.'
-                : `${count} item${count === 1 ? '' : 's'} at or below the reorder point`}
+                : [
+                    stockCount > 0 ? `${stockCount} item${stockCount === 1 ? '' : 's'} at or below the reorder point` : '',
+                    paymentAlerts.length > 0 ? `${paymentAlerts.length} payment${paymentAlerts.length === 1 ? '' : 's'} due or over limit` : '',
+                  ].filter(Boolean).join(' · ')}
             </p>
           </div>
 
           {count === 0 ? (
             <div className="crit-empty">
               <i className="bx bx-check-circle" aria-hidden="true"></i>
-              <span>Every item is above its reorder point.</span>
+              <span>Every item is above its reorder point, and no payments are due.</span>
             </div>
           ) : (
+            <>
+            {stockCount > 0 && (
             <ul className="crit-list">
               {sorted.map((item) => (
                 <li key={item.id}>
@@ -155,6 +165,37 @@ export const CriticalAlerts: React.FC<CriticalAlertsProps> = ({ criticalItems, o
                 </li>
               ))}
             </ul>
+            )}
+            {paymentAlerts.length > 0 && (
+              <>
+                <p className="crit-panel-title crit-subhead">Payments due</p>
+                <ul className="crit-list">
+                  {paymentAlerts.map((item, index) => (
+                    <li key={`${item.kind}-${item.customerId}-${item.docNo ?? 'limit'}-${index}`}>
+                      <button
+                        type="button"
+                        className="crit-item"
+                        onClick={() => {
+                          close();
+                          onOpenCustomers?.();
+                        }}
+                      >
+                        <span className="crit-item-main">
+                          <span className="crit-item-name">{item.customerName}</span>
+                          <span className="crit-item-sub">
+                            {item.kind === 'INVOICE'
+                              ? `${item.docNo} · ${item.status === 'OVERDUE' ? `overdue ${Math.abs(item.daysLeft ?? 0)} day(s)` : `due in ${item.daysLeft ?? 0} day(s)`}`
+                              : `At or over the credit limit of ${money(item.creditLimit ?? 0)}`}
+                          </span>
+                        </span>
+                        <span className="crit-item-qty">{money(item.balance)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            </>
           )}
         </div>
       )}

@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { InventorySummary, Movement } from '../types';
+import { ReceivablesPanel } from './ReceivablesPanel';
 
 interface DashboardProps {
   summary: InventorySummary | null;
   movements: Movement[];
   onGoToStock: (id: string) => void;
+  onGoToCustomers?: () => void;
 }
 
 const RECENT_LIMIT = 20;
@@ -70,7 +72,7 @@ const Empty: React.FC<{ icon: string; text: string }> = ({ icon, text }) => (
   </div>
 );
 
-export const Dashboard: React.FC<DashboardProps> = ({ summary, movements, onGoToStock }) => {
+export const Dashboard: React.FC<DashboardProps> = ({ summary, movements, onGoToStock, onGoToCustomers }) => {
   const [categoryMetric, setCategoryMetric] = useState<'value' | 'units'>('value');
 
   const today = new Date().toLocaleDateString('en-US', {
@@ -127,6 +129,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ summary, movements, onGoTo
         />
       </section>
 
+      <ReceivablesPanel onGoToCustomers={() => onGoToCustomers?.()} />
       <div className="dash2-main">
         <Panel
           title="By category"

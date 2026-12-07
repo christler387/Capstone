@@ -6,6 +6,16 @@ const BarcodeScanner = lazy(() => import('./BarcodeScanner').then((m) => ({ defa
 import { apiRequest } from '../apiClient';
 import { Modal } from './Modal';
 import { getLocalCost } from '../inventoryMetrics';
+import { PaperSize, getPaperSize, paperOptions, printFromApi, salesDocumentBody, setPaperSize, SalesDocument } from '../printDocs';
+
+// What the success dialog needs after a stock-out sale is recorded.
+interface RecordedSale {
+  batchId: string;
+  docType: 'SI' | 'DR';
+  docNo: string;
+  customerId: string;
+  balanceAfter: number | null;
+}
 
 // The due date for a number of days from today, as YYYY-MM-DD in local time.
 const dueFromTerms = (days: string) => {
@@ -115,6 +125,9 @@ export const Stock: React.FC<StockProps> = ({
   const [saleTerms, setSaleTerms] = useState('');
   const [saleDue, setSaleDue] = useState('');
   const [creditWarning, setCreditWarning] = useState<string | null>(null);
+  const [recordedSale, setRecordedSale] = useState<RecordedSale | null>(null);
+  const [printSize, setPrintSize] = useState<PaperSize>('A4');
+  const [printError, setPrintError] = useState<string | null>(null);
   useEffect(() => {
     void loadSaleNumber(saleDocType);
   }, [saleDocType]);
@@ -359,7 +372,10 @@ export const Stock: React.FC<StockProps> = ({
     setError(null);
     try {
       const onTerms = Boolean(saleCustomer) && saleDocType === 'SI' && salePayment === 'TERM';
-      await apiRequest<{ id: string }>('/sales', {
+      const docNoSent = saleReference.trim();
+      const docTypeSent = saleDocType;
+      const customerSent = saleCustomer;
+      const saved = await apiRequest<{ id: string }>('/sales', {
         method: 'POST',
         body: JSON.stringify({
           batchId: saleBatchId.current,
@@ -382,6 +398,16 @@ export const Stock: React.FC<StockProps> = ({
       setSellPrices({});
       void loadSaleNumber(saleDocType);
       setIsConfirmOpen(false);
+      setPrintError(null);
+      setPrintSize(getPaperSize(docTypeSent));
+      setRecordedSale({ batchId: saved.id, docType: docTypeSent, docNo: docNoSent, customerId: customerSent, balanceAfter: null });
+      if (customerSent) {
+        apiRequest<{ balance: number }>(`/customers/${customerSent}`)
+          .then((detail) => setRecordedSale((prev) => (prev && prev.batchId === saved.id ? { ...prev, balanceAfter: detail.balance } : prev)))
+          .catch(() => {
+            // The balance line is extra information; the sale is already saved.
+          });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not record the sale.';
       if (message.startsWith('Credit limit exceeded')) setCreditWarning(message);
@@ -909,6 +935,66 @@ export const Stock: React.FC<StockProps> = ({
         </footer>
       </section>
 
+
+      <Modal
+        isOpen={recordedSale !== null}
+        onClose={() => setRecordedSale(null)}
+        title="Sale recorded"
+        footer={
+          <div className="stk-modal-actions">
+            <button type="button" className="stk-btn is-ghost" onClick={() => setRecordedSale(null)}>New sale</button>
+            {recordedSale && (
+              <button
+                type="button"
+                className="stk-btn is-primary"
+                onClick={() => {
+                  const sale = recordedSale;
+                  setPrintError(null);
+                  printFromApi<SalesDocument>(
+                    sale.docType,
+                    `/documents/sales/${encodeURIComponent(sale.batchId)}`,
+                    sale.docNo,
+                    (doc) => salesDocumentBody(doc),
+                    printSize,
+                  ).catch((err: Error) => setPrintError(err.message));
+                  setPaperSize(sale.docType, printSize);
+                }}
+              >
+                <i className="bx bx-printer" aria-hidden="true"></i> Print
+              </button>
+            )}
+          </div>
+        }
+      >
+        {recordedSale && (
+          <>
+            <p className="stk-modal-summary">
+              {recordedSale.docType === 'DR' ? 'Delivery receipt' : 'Sales invoice'} <strong>{recordedSale.docNo}</strong> is saved.
+            </p>
+            {recordedSale.customerId && recordedSale.balanceAfter !== null && (
+              <p className="stk-modal-summary">
+                Customer balance after this sale: <strong>₱{recordedSale.balanceAfter.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              </p>
+            )}
+            <label className="stk-field">
+              <span>Paper</span>
+              <select
+                value={printSize}
+                onChange={(e) => {
+                  const next = e.target.value as PaperSize;
+                  setPrintSize(next);
+                  setPaperSize(recordedSale.docType, next);
+                }}
+              >
+                {paperOptions(recordedSale.docType).map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+            {printError && <p className="stk-modal-warning" role="alert">{printError}</p>}
+          </>
+        )}
+      </Modal>
 
       <Modal
         isOpen={creditWarning !== null}

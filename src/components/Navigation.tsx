@@ -56,7 +56,12 @@ export const Navigation: React.FC<NavigationProps> = ({
       </nav>
 
       <div className="top-actions">
-        <CriticalAlerts criticalItems={criticalItems} movements={movements} onOpenItem={onOpenItem} />
+        <CriticalAlerts
+          criticalItems={criticalItems}
+          movements={movements}
+          onOpenItem={onOpenItem}
+          onOpenCustomers={() => onSectionChange('customers')}
+        />
         <button
           type="button"
           className={`top-avatar${isUserActive ? ' is-active' : ''}`}
