@@ -10144,11 +10144,6 @@ input[type='date']:focus, select:focus, textarea:focus {
     --on-ink: #15171c;
   }
 
-  /* The logo's black mark turns white on a dark background. */
-  .brand-logo,
-  .login-logo-mark {
-    filter: invert(1);
-  }
 }
 
 /* ---- Header: nothing overlaps between the logo, the menu and the alerts on smaller desktops ---- */
@@ -10168,3 +10163,6 @@ input[type='date']:focus, select:focus, textarea:focus {
   text-overflow: ellipsis;
   min-width: 0;
 }
+
+/* The logo is a picture element: the white mark is used in dark mode, so no colour filter touches its transparent edges. */
+picture { display: contents; }

@@ -3,6 +3,7 @@ import { LoginShowcase } from './LoginShowcase';
 import { SessionNoticeDialog } from './SessionNoticeDialog';
 import { PasswordResetDialog } from './PasswordResetDialog';
 import logoMark from '../assets/logo-mark.webp';
+import logoMarkDark from '../assets/logo-mark-dark.webp';
 
 interface LoginProps {
   onLoginSuccess: (username: string, role: 'admin' | 'staff', email?: string, phone?: string, emailVerified?: boolean) => void;
@@ -63,7 +64,10 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess, notice }) => {
     <div className="login-shell">
       {isResetOpen && <PasswordResetDialog onClose={() => setIsResetOpen(false)} />}
       <div className="brand-lockup" aria-label="Skyrun brand">
-        <img src={logoMark} alt="" className="login-logo-mark" />
+        <picture>
+          <source srcSet={logoMarkDark} media="(prefers-color-scheme: dark)" />
+          <img src={logoMark} alt="" className="login-logo-mark" />
+        </picture>
         <span className="brand-wordmark">SKYRUN</span>
       </div>
 
