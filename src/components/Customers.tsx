@@ -58,6 +58,16 @@ const STATUS_LABEL: Record<Invoice['status'], string> = {
 };
 const METHODS: Record<string, string> = { CASH: 'Cash', BANK_TRANSFER: 'Bank transfer', GCASH: 'GCash', CHECK: 'Check', OTHER: 'Other' };
 
+interface SettingsForm {
+  reminderDays: string;
+  companyName: string;
+  companyAddress: string;
+  companyPhone: string;
+  companyTin: string;
+}
+
+const EMPTY_SETTINGS: SettingsForm = { reminderDays: '7', companyName: '', companyAddress: '', companyPhone: '', companyTin: '' };
+
 const EMPTY_FORM = { name: '', contactPerson: '', phone: '', email: '', address: '', tin: '', notes: '', defaultTermsDays: '', creditLimit: '' };
 const money = (value: number) => `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -89,6 +99,11 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
   const [codeForm, setCodeForm] = useState({ itemId: '', customerItemCode: '' });
   const [itemSearch, setItemSearch] = useState('');
   const [codeError, setCodeError] = useState<string | null>(null);
+
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsForm, setSettingsForm] = useState<SettingsForm>(EMPTY_SETTINGS);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [settingsSaving, setSettingsSaving] = useState(false);
 
   const loadList = () => apiRequest<CustomerRow[]>('/customers').then(setCustomers).catch((err: Error) => setError(err.message));
   const loadDetail = (id: number) => apiRequest<CustomerDetail>(`/customers/${id}`).then(setDetail).catch((err: Error) => setError(err.message));
@@ -148,6 +163,39 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
     });
     setFormError(null);
     setIsFormOpen(true);
+  };
+
+  const openSettings = async () => {
+    setSettingsError(null);
+    setIsSettingsOpen(true);
+    try {
+      const current = await apiRequest<Partial<Omit<SettingsForm, 'reminderDays'>> & { reminderDays: number }>('/settings');
+      setSettingsForm({
+        reminderDays: String(current.reminderDays),
+        companyName: current.companyName ?? '',
+        companyAddress: current.companyAddress ?? '',
+        companyPhone: current.companyPhone ?? '',
+        companyTin: current.companyTin ?? '',
+      });
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Could not load the settings.');
+    }
+  };
+
+  const saveSettings = async () => {
+    setSettingsError(null);
+    setSettingsSaving(true);
+    try {
+      await apiRequest<SettingsForm>('/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ ...settingsForm, reminderDays: Number(settingsForm.reminderDays) }),
+      });
+      setIsSettingsOpen(false);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'Could not save the settings.');
+    } finally {
+      setSettingsSaving(false);
+    }
   };
 
   const saveCustomer = async () => {
@@ -247,9 +295,14 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
           <h2 className="sup-title">Customers</h2>
           <p className="sup-subtitle">Who you sell to, their payment terms and credit limit, and the code each one uses for your items.</p>
         </div>
-        <button type="button" className="sup-btn is-primary" onClick={openAdd}>
-          <i className="bx bx-plus" aria-hidden="true"></i> Add customer
-        </button>
+        <div className="sup-page-actions">
+          <button type="button" className="sup-btn is-ghost" onClick={openSettings}>
+            <i className="bx bx-cog" aria-hidden="true"></i> Settings
+          </button>
+          <button type="button" className="sup-btn is-primary" onClick={openAdd}>
+            <i className="bx bx-plus" aria-hidden="true"></i> Add customer
+          </button>
+        </div>
       </header>
 
       {error && <div className="sup-alert" role="alert">{error}</div>}
@@ -466,6 +519,57 @@ export const Customers: React.FC<{ inventory: Item[]; onOpenStockCard: (itemId: 
           )}
         </section>
       </div>
+
+      <Modal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        title="Receivables settings"
+        footer={
+          <div className="sup-modal-actions">
+            <button type="button" className="sup-btn is-ghost" onClick={() => setIsSettingsOpen(false)} disabled={settingsSaving}>Close</button>
+            {isAdmin && (
+              <button type="button" className="sup-btn is-primary" onClick={saveSettings} disabled={settingsSaving}>
+                {settingsSaving ? 'Saving…' : 'Save settings'}
+              </button>
+            )}
+          </div>
+        }
+      >
+        <div className="sup-form">
+          {settingsError && <div className="sup-alert" role="alert">{settingsError}</div>}
+          {!isAdmin && <p className="sup-muted sup-small">Only an admin can change these settings.</p>}
+          <label className="sup-field">
+            <span>Payment reminder window (days before due, 0 to 60)</span>
+            <input
+              type="number"
+              min={0}
+              max={60}
+              inputMode="numeric"
+              disabled={!isAdmin}
+              value={settingsForm.reminderDays}
+              onChange={(e) => setSettingsForm((f) => ({ ...f, reminderDays: e.target.value }))}
+            />
+          </label>
+          <label className="sup-field">
+            <span>Company name (printed on invoices)</span>
+            <input disabled={!isAdmin} value={settingsForm.companyName} onChange={(e) => setSettingsForm((f) => ({ ...f, companyName: e.target.value }))} />
+          </label>
+          <label className="sup-field">
+            <span>Company address</span>
+            <input disabled={!isAdmin} value={settingsForm.companyAddress} onChange={(e) => setSettingsForm((f) => ({ ...f, companyAddress: e.target.value }))} />
+          </label>
+          <div className="sup-field-row">
+            <label className="sup-field">
+              <span>Company phone</span>
+              <input disabled={!isAdmin} inputMode="tel" value={settingsForm.companyPhone} onChange={(e) => setSettingsForm((f) => ({ ...f, companyPhone: e.target.value }))} />
+            </label>
+            <label className="sup-field">
+              <span>Company TIN</span>
+              <input disabled={!isAdmin} value={settingsForm.companyTin} onChange={(e) => setSettingsForm((f) => ({ ...f, companyTin: e.target.value }))} />
+            </label>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         isOpen={isFormOpen}

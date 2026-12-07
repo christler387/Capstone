@@ -3,6 +3,7 @@ import { askNotice } from './components/AppDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { InventorySummary, Item, Movement, UserRole, WarehouseLayout } from './types';
 import { Modal } from './components/Modal';
+import { PaymentDuePopup } from './components/PaymentDuePopup';
 import { askReason } from './reasonPrompt';
 
 const API_BASE = '/api';
@@ -1033,6 +1034,7 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
 
       {renderGlobalModals()}
       <AppDialog />
+      <PaymentDuePopup enabled={!!user} onOpenCustomers={() => setCurrentSection('customers')} />
       <button
         className="floating-info-button"
         type="button"

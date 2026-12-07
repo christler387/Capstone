@@ -3321,7 +3321,12 @@ const saleRow = (row) => ({
   date: row.txn_date_str,
   time: row.txn_time_str,
   reference: row.reference,
-  customer: row.customer || "",
+  customer: row.customer_name || row.customer || "Walk-in",
+  customerId: row.customer_id ?? null,
+  docType: row.doc_type || "SI",
+  paymentType: row.payment_type || "CASH",
+  dueDate: row.due_date_str || null,
+  batchId: row.batch_id,
   itemId: row.item_id,
   itemName: row.item_name,
   quantity: Number(row.quantity) || 0,
@@ -3358,7 +3363,9 @@ app.get(
     const [rows] = await pool.query(
       `SELECT id, DATE_FORMAT(txn_date, '%Y-%m-%d') AS txn_date_str, DATE_FORMAT(txn_time, '%Y-%m-%d %H:%i:%s') AS txn_time_str,
               reference, customer, item_id, item_name, quantity, unit_cost, unit_price, total_cost, total_sales,
-              gross_profit, recorded_by, status
+              gross_profit, recorded_by, status, batch_id, customer_id, doc_type, payment_type,
+              DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date_str,
+              (SELECT name FROM customers WHERE id = sales.customer_id) AS customer_name
        FROM sales WHERE ${clauses.join(" AND ")}
        ORDER BY txn_time DESC, id DESC LIMIT 500`,
       extra,
@@ -4347,6 +4354,10 @@ async function createCustomerTables() {
     KEY idx_allocations_batch (sale_batch_id),
     CONSTRAINT allocations_payment_fk FOREIGN KEY (payment_id) REFERENCES payments(id) ON DELETE CASCADE
   ) ${tableOptions}`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS app_settings (
+    setting_key VARCHAR(64) PRIMARY KEY,
+    setting_value VARCHAR(255) NULL
+  ) ${tableOptions}`);
   // Every sale that went past a customer's credit limit, with the admin who allowed it.
   await pool.query(`CREATE TABLE IF NOT EXISTS credit_overrides (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -4369,7 +4380,7 @@ async function createCustomerTables() {
 
 // Term invoices of a customer, each with what is paid, what is still owed, and its status.
 // Walk-in and cash sales have no receivable. Dates are read as text so there is no time-zone shift.
-async function customerInvoices(db, customerId) {
+async function customerInvoices(db, customerId, soonDays = 7) {
   const [rows] = await db.query(
     `SELECT s.batch_id, MAX(s.reference) AS doc_no, MAX(s.doc_type) AS doc_type,
             DATE_FORMAT(MIN(s.txn_date), '%Y-%m-%d') AS invoice_date, MAX(s.terms_days) AS terms_days,
@@ -4387,7 +4398,7 @@ async function customerInvoices(db, customerId) {
   );
   const paidBy = new Map(paidRows.map((r) => [r.batch_id, Number(r.paid)]));
   const today = localDateString(new Date());
-  const soon = localDateString(new Date(Date.now() + 7 * 86400000));
+  const soon = localDateString(new Date(Date.now() + soonDays * 86400000));
   return rows
     .map((r) => {
       const total = round2(r.total);
@@ -4405,8 +4416,8 @@ async function customerInvoices(db, customerId) {
     .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999") || a.invoiceDate.localeCompare(b.invoiceDate));
 }
 
-async function receivableSummary(db, customerId) {
-  const invoices = await customerInvoices(db, customerId);
+async function receivableSummary(db, customerId, soonDays = 7) {
+  const invoices = await customerInvoices(db, customerId, soonDays);
   const balance = round2(invoices.reduce((sum, i) => sum + i.balance, 0));
   const overdue = round2(invoices.filter((i) => i.status === "OVERDUE").reduce((sum, i) => sum + i.balance, 0));
   return { invoices, balance, overdue };
@@ -4701,6 +4712,225 @@ app.get(
       if (match) last = Math.max(last, Number(match[1]));
     }
     res.json({ invoice: `${prefix}-${String(last + 1).padStart(4, "0")}` });
+  }),
+);
+
+
+// Settings the office can change: the reminder window and the company details printed on documents.
+const SETTING_DEFAULTS = {
+  reminder_days: "7",
+  company_name: "SKYRUN AutoSupply",
+  company_address: "",
+  company_phone: "",
+  company_tin: "",
+};
+
+async function readSettings(db) {
+  const [rows] = await db.query("SELECT setting_key, setting_value FROM app_settings");
+  const saved = Object.fromEntries(rows.map((r) => [r.setting_key, r.setting_value ?? ""]));
+  const all = { ...SETTING_DEFAULTS, ...saved };
+  return {
+    reminderDays: Math.min(60, Math.max(0, Number(all.reminder_days) || 0)),
+    companyName: all.company_name,
+    companyAddress: all.company_address,
+    companyPhone: all.company_phone,
+    companyTin: all.company_tin,
+  };
+}
+
+app.get(
+  "/api/settings",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    res.json(await readSettings(pool));
+  }),
+);
+
+app.put(
+  "/api/settings",
+  ah(async (req, res) => {
+    const actor = await requireSignedIn(req, res);
+    if (!actor) return;
+    if (!isAdmin(actor)) return res.status(403).json({ error: "Only an admin can change the settings." });
+    const days = Number(req.body?.reminderDays);
+    if (!Number.isInteger(days) || days < 0 || days > 60) return res.status(400).json({ error: "The reminder window is 0 to 60 days." });
+    const values = {
+      reminder_days: String(days),
+      company_name: cleanText(req.body?.companyName, 150),
+      company_address: cleanText(req.body?.companyAddress, 500),
+      company_phone: cleanText(req.body?.companyPhone, 60),
+      company_tin: cleanText(req.body?.companyTin, 40),
+    };
+    await inTransaction(async (connection) => {
+      for (const [key, value] of Object.entries(values)) {
+        await connection.query(
+          "INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)",
+          [key, value],
+        );
+      }
+      return { status: 200 };
+    });
+    res.json(await readSettings(pool));
+  }),
+);
+
+// Money owed across all customers, and what came in this month.
+app.get(
+  "/api/receivables/summary",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const { reminderDays } = await readSettings(pool);
+    const [customers] = await pool.query("SELECT id FROM customers WHERE is_active=1");
+    let outstanding = 0;
+    let overdue = 0;
+    for (const c of customers) {
+      const summary = await receivableSummary(pool, c.id, reminderDays);
+      outstanding += summary.balance;
+      overdue += summary.overdue;
+    }
+    const [[month]] = await pool.query(
+      "SELECT COALESCE(SUM(amount), 0) AS collected FROM payments WHERE voided_at IS NULL AND payment_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')",
+    );
+    res.json({ outstanding: round2(outstanding), overdue: round2(overdue), collectedThisMonth: round2(month.collected) });
+  }),
+);
+
+// Invoices that are overdue or due within the reminder window, and customers at or over their credit limit.
+app.get(
+  "/api/receivables/alerts",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const { reminderDays } = await readSettings(pool);
+    const today = localDateString(new Date());
+    const [customers] = await pool.query("SELECT id, customer_code, name, credit_limit FROM customers WHERE is_active=1 ORDER BY name");
+    const items = [];
+    for (const c of customers) {
+      const summary = await receivableSummary(pool, c.id, reminderDays);
+      for (const inv of summary.invoices) {
+        if (inv.balance <= 0 || !["OVERDUE", "DUE_SOON"].includes(inv.status)) continue;
+        const daysLeft = Math.round((Date.parse(`${inv.dueDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+        items.push({
+          kind: "INVOICE", customerId: c.id, customerCode: c.customer_code, customerName: c.name,
+          docNo: inv.docNo, batchId: inv.batchId, dueDate: inv.dueDate, daysLeft, balance: inv.balance, status: inv.status,
+        });
+      }
+      if (c.credit_limit !== null && summary.balance >= Number(c.credit_limit) && Number(c.credit_limit) > 0) {
+        items.push({
+          kind: "OVER_LIMIT", customerId: c.id, customerCode: c.customer_code, customerName: c.name,
+          balance: summary.balance, creditLimit: Number(c.credit_limit),
+        });
+      }
+    }
+    items.sort((a, b) => (a.daysLeft ?? 9999) - (b.daysLeft ?? 9999));
+    res.json({ reminderDays, items });
+  }),
+);
+
+// The data behind a printed sales invoice or delivery receipt, with each line's customer code.
+app.get(
+  "/api/documents/sales/:batchId",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const batchId = cleanText(req.params.batchId, 64);
+    const [rows] = await pool.query(
+      `SELECT s.item_id, s.item_name, s.quantity, s.unit_price, s.total_sales, s.reference, s.doc_type, s.payment_type,
+              s.terms_days, DATE_FORMAT(s.txn_date, '%Y-%m-%d') AS txn_date, DATE_FORMAT(s.due_date, '%Y-%m-%d') AS due_date,
+              s.recorded_by, s.status, s.customer_id, cc.customer_item_code
+       FROM sales s
+       LEFT JOIN customer_item_codes cc ON cc.customer_id = s.customer_id AND cc.item_id = s.item_id
+       WHERE s.batch_id=? ORDER BY s.id`,
+      [batchId],
+    );
+    if (rows.length === 0) return res.status(404).json({ error: "Document not found." });
+    const first = rows[0];
+    const [[customer]] = first.customer_id
+      ? await pool.query("SELECT customer_code, name, contact_person, phone, address, tin FROM customers WHERE id=?", [first.customer_id])
+      : [[null]];
+    const settings = await readSettings(pool);
+    res.json({
+      company: { name: settings.companyName, address: settings.companyAddress, phone: settings.companyPhone, tin: settings.companyTin },
+      docType: first.doc_type || "SI",
+      docNo: first.reference,
+      date: first.txn_date,
+      paymentType: first.payment_type || "CASH",
+      termsDays: first.terms_days,
+      dueDate: first.due_date,
+      voided: rows.some((r) => r.status === "VOIDED"),
+      preparedBy: first.recorded_by || "",
+      customer: customer
+        ? { id: customer.customer_code, name: customer.name, contact: customer.contact_person || "", phone: customer.phone || "", address: customer.address || "", tin: customer.tin || "" }
+        : null,
+      lines: rows.map((r) => ({
+        code: r.customer_item_code || r.item_id,
+        description: r.item_name,
+        qty: Number(r.quantity),
+        unitPrice: round2(r.unit_price),
+        amount: round2(r.total_sales),
+      })),
+      total: round2(rows.reduce((sum, r) => sum + Number(r.total_sales), 0)),
+    });
+  }),
+);
+
+// A payment receipt: what was paid, by which method, which invoices, and what is left.
+app.get(
+  "/api/payments/:id/receipt",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const [[payment]] = await pool.query(
+      `SELECT p.*, DATE_FORMAT(p.payment_date, '%Y-%m-%d') AS pay_date, c.customer_code, c.name, c.address, c.tin
+       FROM payments p JOIN customers c ON c.id = p.customer_id WHERE p.id=?`,
+      [cleanText(req.params.id, 64)],
+    );
+    if (!payment) return res.status(404).json({ error: "Payment not found." });
+    const [allocations] = await pool.query(
+      `SELECT a.sale_batch_id, a.amount, MAX(s.reference) AS doc_no FROM payment_allocations a
+       LEFT JOIN sales s ON s.batch_id = a.sale_batch_id WHERE a.payment_id=? GROUP BY a.sale_batch_id, a.amount`,
+      [payment.id],
+    );
+    const settings = await readSettings(pool);
+    const after = await receivableSummary(pool, payment.customer_id, settings.reminderDays);
+    res.json({
+      company: { name: settings.companyName, address: settings.companyAddress, phone: settings.companyPhone, tin: settings.companyTin },
+      paymentId: payment.id,
+      date: payment.pay_date,
+      amount: round2(payment.amount),
+      method: payment.method,
+      referenceNo: payment.reference_no || "",
+      voided: Boolean(payment.voided_at),
+      voidReason: payment.void_reason || "",
+      recordedBy: payment.created_by || "",
+      customer: { id: payment.customer_code, name: payment.name, address: payment.address || "", tin: payment.tin || "" },
+      applied: allocations.map((a) => ({ docNo: a.doc_no || "", amount: round2(a.amount) })),
+      balanceAfter: after.balance,
+    });
+  }),
+);
+
+// A customer's statement: every term invoice, every payment, and what is owed.
+app.get(
+  "/api/customers/:id/statement",
+  ah(async (req, res) => {
+    if (!(await requireSignedIn(req, res))) return;
+    const customerId = toPositiveInt(req.params.id);
+    const [[customer]] = customerId ? await pool.query("SELECT * FROM customers WHERE id=?", [customerId]) : [[null]];
+    if (!customer) return res.status(404).json({ error: "Customer not found." });
+    const settings = await readSettings(pool);
+    const summary = await receivableSummary(pool, customerId, settings.reminderDays);
+    const [payments] = await pool.query(
+      `SELECT id, DATE_FORMAT(payment_date, '%Y-%m-%d') AS pay_date, amount, method, reference_no, voided_at
+       FROM payments WHERE customer_id=? ORDER BY payment_date, created_at`,
+      [customerId],
+    );
+    res.json({
+      company: { name: settings.companyName, address: settings.companyAddress, phone: settings.companyPhone, tin: settings.companyTin },
+      customer: { id: customer.customer_code, name: customer.name, address: customer.address || "", tin: customer.tin || "" },
+      generatedOn: localDateString(new Date()),
+      invoices: summary.invoices,
+      payments: payments.map((p) => ({ id: p.id, date: p.pay_date, amount: round2(p.amount), method: p.method, referenceNo: p.reference_no || "", voided: Boolean(p.voided_at) })),
+      balance: summary.balance,
+      overdue: summary.overdue,
+    });
   }),
 );
 
