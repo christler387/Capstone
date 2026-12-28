@@ -393,7 +393,6 @@ export const Stock: React.FC<StockProps> = ({
           <td className="num" data-label="Purch. cost">—</td>
           <td className="num" data-label="Local cost">—</td>
           <td className="num" data-label="Extension">—</td>
-          <td data-label="Location">—</td>
           <td />
         </tr>
       );
@@ -447,7 +446,6 @@ export const Stock: React.FC<StockProps> = ({
         </td>
         <td className="num" data-label="Local cost">{item ? formatPeso(localCost) : '—'}</td>
         <td className="num inv-total" data-label="Extension">{line.qty > 0 ? formatPeso(extension) : '—'}</td>
-        <td data-label="Location">{item?.rack || '—'}{item?.level ? ` · ${item.level}` : ''}</td>
         <td className="stk-remove-cell" data-label="">
           <button type="button" className="stk-remove" aria-label={`Remove ${item?.name ?? line.itemId}`} title="Remove from sheet"
             onClick={() => removeLine(line.itemId)}>
@@ -834,7 +832,12 @@ export const Stock: React.FC<StockProps> = ({
             )}
           </div>
         )}
-        {isIn && <div className="stk-items-title">Item Details</div>}
+        {isIn && (
+          <div className="stk-items-title">
+            <span>Item details</span>
+            <span className="stk-items-count">{lines.length.toLocaleString()} {lines.length === 1 ? 'item' : 'items'}</span>
+          </div>
+        )}
         <div className="stk-table-wrap">
           <table className={`stk-table stack-phone${isIn ? ' is-receiving' : ''}`}>
             <thead>
@@ -848,7 +851,6 @@ export const Stock: React.FC<StockProps> = ({
                 <th scope="col" className="num">Purch. cost</th>
                 <th scope="col" className="num">Local cost</th>
                 <th scope="col" className="num">Extension</th>
-                <th scope="col">Location</th>
                 <th scope="col" aria-label="Remove line" />
               </tr>
               ) : (
@@ -875,7 +877,7 @@ export const Stock: React.FC<StockProps> = ({
             <tbody>
               {orderedRows.length === 0 && (
                 <tr>
-                  <td colSpan={isIn ? 10 : 9} className="stk-empty">
+                  <td colSpan={9} className="stk-empty">
                     No items yet. Search for an item above or scan its barcode.
                   </td>
                 </tr>
