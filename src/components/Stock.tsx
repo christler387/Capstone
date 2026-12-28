@@ -287,14 +287,15 @@ export const Stock: React.FC<StockProps> = ({
   // A new item saved from this screen goes on the current sheet. The value present when the screen opens is skipped.
   const seenNewItemId = useRef(newItemId);
   useEffect(() => {
+    // Waits until the new item is in the inventory list, which can be a moment after it is saved.
     if (!newItemId || newItemId === seenNewItemId.current) return;
-    seenNewItemId.current = newItemId;
     if (!itemById.has(newItemId)) return;
+    seenNewItemId.current = newItemId;
     // A new item goes onto the stock-in sheet, and the screen opens on stock in.
     setTab('in');
     setFocusItemId(newItemId);
     setSheets((prev) => ({ ...prev, in: addLine(prev.in, newItemId) }));
-  }, [newItemId]);
+  }, [newItemId, itemById]);
 
   const changeTab = (next: Tab) => {
     setTab(next);
