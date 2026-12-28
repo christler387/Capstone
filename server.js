@@ -2175,6 +2175,60 @@ async function applyItemDelete(connection, itemId, actorName) {
   return { status: 204 };
 }
 
+// Admin only: puts back items that were deleted, from the snapshot kept when each one was deleted.
+// The snapshot holds the item itself, not its stock history, supplier links or customer codes, so those are not restored.
+// Runs as a dry run unless dryRun=0 is sent.
+app.post(
+  "/api/admin/restore-deleted-items",
+  ah(async (req, res) => {
+    const actor = await requireSignedIn(req, res);
+    if (!actor) return;
+    if (!isAdmin(actor)) return res.status(403).json({ error: "Only an admin can restore items." });
+    const dryRun = req.query.dryRun !== "0";
+    const [rows] = await pool.query(
+      `SELECT item_id, item_data, created_at FROM inventory_audit
+       WHERE action='DELETE' AND item_data IS NOT NULL ORDER BY created_at DESC, id DESC`,
+    );
+    const latest = new Map();
+    for (const row of rows) {
+      if (!latest.has(row.item_id)) latest.set(row.item_id, row);
+    }
+    const [present] = await pool.query("SELECT id FROM inventory");
+    const onList = new Set(present.map((row) => row.id));
+    const restore = [];
+    const skipped = [];
+    for (const [itemId, row] of latest) {
+      const snapshot = typeof row.item_data === "string" ? JSON.parse(row.item_data) : row.item_data;
+      if (onList.has(itemId)) {
+        skipped.push({ id: itemId, reason: "already on the list" });
+        continue;
+      }
+      restore.push({ id: itemId, name: snapshot.name, quantity: Number(snapshot.quantity) || 0, deletedAt: row.created_at, snapshot });
+    }
+    if (!dryRun && restore.length > 0) {
+      await inTransaction(async (connection) => {
+        for (const item of restore) {
+          await connection.query(
+            `INSERT INTO inventory (${INVENTORY_COLUMNS}) VALUES (${INVENTORY_PLACEHOLDERS})`,
+            inventoryValues(item.id, item.snapshot),
+          );
+          await connection.query(
+            "INSERT INTO inventory_audit (id, item_id, item_name, action, item_data, created_by) VALUES (?, ?, ?, ?, ?, ?)",
+            [`AUDIT-RESTORE-${crypto.randomUUID()}`, item.id, item.name, "ADD", JSON.stringify(item.snapshot), actor.username],
+          );
+        }
+        return { status: 200 };
+      });
+    }
+    res.json({
+      dryRun,
+      restored: dryRun ? 0 : restore.length,
+      toRestore: restore.map(({ snapshot, ...rest }) => rest),
+      skipped,
+    });
+  }),
+);
+
 // Undoes a sale: the stock comes back through the movement undo, and the sale is marked undone.
 async function applySaleVoid(connection, saleId, actorName) {
   const [[sale]] = await connection.query("SELECT * FROM sales WHERE id=? FOR UPDATE", [saleId]);
