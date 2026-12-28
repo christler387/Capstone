@@ -2041,13 +2041,37 @@ app.put(
             error: "Someone else changed this item while you were editing it. Close the form, open the item again and make your change.",
           };
         }
-        // Quantity changes only through stock in and stock out, so the saved quantity is kept here.
-        item.quantity = current.quantity;
+        // Quantity changes through stock in and stock out. An admin may also correct it on the item; that
+        // correction is recorded on the stock card. Anyone else's quantity is kept as it is.
+        let newQuantity = Number(current.quantity);
+        if (isAdmin(actor) && itemData.quantity !== undefined && itemData.quantity !== null && itemData.quantity !== "") {
+          const requested = Number(itemData.quantity);
+          if (!Number.isInteger(requested) || requested < 0) {
+            await connection.rollback();
+            return { status: 400, error: "Quantity must be a whole number, zero or more." };
+          }
+          newQuantity = requested;
+        }
+        item.quantity = newQuantity;
         const values = inventoryValues(itemId, item).slice(1); // drop id; it goes in WHERE
         await connection.query(
           `UPDATE inventory SET name=?, category=?, barcode=?, quantity=?, price=?, rack=?, level=?, size=?, weight=?, demand=?, compatible_vehicles=?, image=?, ordering_cost=?, holding_cost=?, lead_time_days=?, safety_stock=?, discount=?, ${ITEM_DESCRIPTOR_COLUMNS.map((column) => `${column}=?`).join(", ")}, version = version + 1 WHERE id=?`,
           [...values, itemId],
         );
+        if (newQuantity !== Number(current.quantity)) {
+          const change = newQuantity - Number(current.quantity);
+          await recordStockLedger(connection, {
+            sourceId: `QTY-${crypto.randomUUID()}`,
+            itemId,
+            type: "INVENTORY_CORRECTION",
+            reference: `QTY-${Date.now().toString().slice(-8)}`,
+            description: `Quantity corrected from ${current.quantity} to ${newQuantity} by ${actorName}`.slice(0, 255),
+            qtyIn: change > 0 ? change : 0,
+            qtyOut: change < 0 ? -change : 0,
+            balanceAfter: newQuantity,
+            recordedBy: actorName,
+          });
+        }
         const oldPrice = round2(Number(current.price));
         const newPrice = round2(Number(item.price) || 0);
         const oldDiscount = Number(current.discount) || 0;

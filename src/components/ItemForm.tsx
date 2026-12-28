@@ -21,6 +21,8 @@ interface ItemFormProps {
   rackFloors?: { code: string; floorId: number; floorName: string }[];
   // Every floor in the layout, including floors that have no racks yet.
   floors?: { id: number; name: string }[];
+  // An admin can correct the quantity of a saved item; the change is recorded on the stock card.
+  isAdmin?: boolean;
 }
 
 type ItemFormData = Omit<Partial<Item>, "safetyStock"> & {
@@ -104,6 +106,7 @@ export const ItemForm: React.FC<ItemFormProps> = ({
   rackLocations = [],
   rackFloors = [],
   floors = [],
+  isAdmin = false,
 }) => {
   const [selectedFloorId, setSelectedFloorId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -360,6 +363,13 @@ export const ItemForm: React.FC<ItemFormProps> = ({
 
     // A new item starts with no stock. Its stock is added on a stock-in invoice, never here.
     const quantityToSave = isExistingItem ? formData.quantity : 0;
+    if (isExistingItem && isAdmin) {
+      const quantity = Number(formData.quantity);
+      if (!Number.isInteger(quantity) || quantity < 0) {
+        setError('Enter the quantity as a whole number, zero or more.');
+        return;
+      }
+    }
 
     setSaving(true);
     setError(null);
@@ -747,12 +757,15 @@ export const ItemForm: React.FC<ItemFormProps> = ({
             value={isExistingItem ? formData.quantity : 0}
             onChange={handleChange}
             min="0"
-            disabled
+            step="1"
+            disabled={readOnly || !isExistingItem || !isAdmin}
           />
           <span style={{ display: 'block', marginTop: 4, fontSize: '0.75rem', color: 'var(--ink-faint)' }}>
-            {isExistingItem
-              ? 'Changed only by stock in or stock out'
-              : 'Added when you record stock in on an invoice'}
+            {!isExistingItem
+              ? 'Added when you record stock in on an invoice'
+              : isAdmin
+                ? 'As admin you can correct this. The change is recorded on the stock card.'
+                : 'Changed only by stock in or stock out'}
           </span>
         </div>
 

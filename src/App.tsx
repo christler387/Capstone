@@ -868,6 +868,7 @@ Use **Log out** at the bottom of the profile menu when you finish, especially on
             rackLocations={rackLocations}
             rackFloors={rackFloors}
             floors={layout.map(floor => ({ id: floor.id, name: floor.name }))}
+            isAdmin={userRole === 'admin'}
           />
         </React.Suspense>
       </Modal>

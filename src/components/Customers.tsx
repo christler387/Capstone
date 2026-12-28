@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { UserRole } from '../types';
 import { apiRequest } from '../apiClient';
 import { Modal } from './Modal';
-import { PaymentReceiptData, SalesDocument, StatementData, printFromApi, receiptBody, salesDocumentBody, statementBody } from '../printDocs';
+import { SalesDocument, StatementData, printFromApi, salesDocumentBody, statementBody } from '../printDocs';
 
 // Customers: who we sell to, their payment terms and credit limit, and the code each one uses for our items.
 // The layout follows the Supplier page.
@@ -203,14 +203,6 @@ export const Customers: React.FC<{ onOpenStockCard: (itemId: string) => void; us
       `/documents/sales/${encodeURIComponent(invoice.batchId)}`,
       invoice.docNo,
       (doc) => salesDocumentBody(doc),
-    ));
-
-  const printReceipt = (payment: Payment) =>
-    runPrint(printFromApi<PaymentReceiptData>(
-      'RECEIPT',
-      `/payments/${encodeURIComponent(payment.id)}/receipt`,
-      `Receipt ${payment.id}`,
-      (data) => receiptBody(data),
     ));
 
   const printStatement = (customer: CustomerDetail) =>
@@ -469,9 +461,6 @@ export const Customers: React.FC<{ onOpenStockCard: (itemId: string) => void; us
                           <td>{METHODS[p.method] ?? p.method}</td>
                           <td><span className="sup-muted sup-small">{p.referenceNo || '—'}</span></td>
                           <td className="sup-actions">
-                            <button type="button" className="sup-icon" aria-label="Print receipt" title="Print receipt" onClick={() => printReceipt(p)}>
-                              <i className="bx bx-printer" aria-hidden="true"></i>
-                            </button>
                             {p.voided ? <span className="sup-muted sup-small">Voided: {p.voidReason}</span> : isAdmin && (
                               <button type="button" className="sup-icon is-danger" aria-label="Void payment" onClick={() => voidPayment(p)}>
                                 <i className="bx bx-block" aria-hidden="true"></i>
