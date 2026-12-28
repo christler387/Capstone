@@ -834,8 +834,9 @@ export const Stock: React.FC<StockProps> = ({
             )}
           </div>
         )}
+        {isIn && <div className="stk-items-title">Item Details</div>}
         <div className="stk-table-wrap">
-          <table className="stk-table stack-phone">
+          <table className={`stk-table stack-phone${isIn ? ' is-receiving' : ''}`}>
             <thead>
               {isIn ? (
                 <tr>

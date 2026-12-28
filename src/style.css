@@ -9971,3 +9971,35 @@ tr.is-void td { opacity: 0.5; text-decoration: line-through; }
   max-width: 100%;
   margin-right: 0.75rem;
 }
+
+/* Stock in: item details laid out like the receiving report (title bar, gridded rows). */
+.stk-items-title {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 0.4rem 0.9rem;
+  border-radius: 10px 10px 0 0;
+}
+.stk-table.is-receiving {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.stk-table.is-receiving th,
+.stk-table.is-receiving td {
+  border: 1px solid var(--line);
+  padding: 0.35rem 0.55rem;
+  vertical-align: middle;
+}
+.stk-table.is-receiving thead th {
+  background: rgba(var(--ink-rgb), 0.08);
+  font-weight: 700;
+}
+.stk-table.is-receiving tbody tr:nth-child(even) td {
+  background: rgba(var(--ink-rgb), 0.04);
+}
+.stk-table.is-receiving td[data-label="Local cost"],
+.stk-table.is-receiving td[data-label="Extension"],
+.stk-table.is-receiving td[data-label="Purch. cost"] {
+  white-space: nowrap;
+}
