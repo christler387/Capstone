@@ -13,6 +13,7 @@ interface InvoiceRow {
   lastRecorded: string;
   lineCount: number;
   totalQty: number;
+  totalAmount: number;
   recordedBy: string;
 }
 
@@ -23,6 +24,9 @@ interface InvoiceLine {
   partNumber: string;
   unit: string;
   qty: number;
+  unitCost: number | null;
+  discountPct: number | null;
+  supplierItemCode: string;
   time: string;
   recordedBy: string;
 }
@@ -32,6 +36,7 @@ interface InvoiceDetail {
   supplier: string;
   supplierId: number | null;
   date: string;
+  totalAmount: number;
   lines: InvoiceLine[];
 }
 
@@ -69,6 +74,8 @@ function rangeFor(preset: string): { from: string; to: string } {
 }
 
 const invoiceLabel = (reference: string) => reference || 'No invoice';
+const formatMoney = (value: number) =>
+  `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // The types an undo can be recorded as on the stock card. The server accepts the same values.
 const UNDO_TYPE_CHOICES = [
@@ -216,6 +223,7 @@ export const StockInHistoryPage: React.FC<StockInHistoryPageProps> = ({ onAddIte
                 <th>Supplier</th>
                 <th className="num">Items</th>
                 <th className="num">Units</th>
+                <th className="num">Total</th>
                 <th>Recorded by</th>
               </tr>
             </thead>
@@ -236,6 +244,7 @@ export const StockInHistoryPage: React.FC<StockInHistoryPageProps> = ({ onAddIte
                   <td data-label="Supplier">{inv.supplier || '—'}</td>
                   <td className="num" data-label="Items">{inv.lineCount}</td>
                   <td className="num" data-label="Units">{inv.totalQty.toLocaleString()}</td>
+                  <td className="num" data-label="Total">{formatMoney(inv.totalAmount || 0)}</td>
                   <td data-label="Recorded by">{inv.recordedBy || '—'}</td>
                 </tr>
               ))}
@@ -451,7 +460,7 @@ const InvoiceModal: React.FC<{
           <div>
             <span className="sin-kicker">Invoice</span>
             <h3>{invoiceLabel(reference)}</h3>
-            <p className="sin-muted">{detail?.supplier || 'No supplier'}{detail?.date ? ` · ${detail.date}` : ''}</p>
+            <p className="sin-muted">{detail?.supplier || 'No supplier'}{detail?.date ? ` · ${detail.date}` : ''}{detail ? ` · Total ${formatMoney(detail.totalAmount || 0)}` : ''}</p>
           </div>
           <button type="button" className="sin-close" aria-label="Close" onClick={onClose}>
             <i className="bx bx-x" aria-hidden="true"></i>
@@ -477,7 +486,7 @@ const InvoiceModal: React.FC<{
                 <tr key={line.id}>
                   <td data-label="Item">
                     <span className="stk-item-name">{line.itemName}</span>
-                    <span className="stk-item-meta">{line.itemId}{line.partNumber ? ` · ${line.partNumber}` : ''}</span>
+                    <span className="stk-item-meta">{line.itemId}{line.partNumber ? ` · ${line.partNumber}` : ''}{line.supplierItemCode ? ` · supplier ID ${line.supplierItemCode}` : ''}</span>
                   </td>
                   <td className="num" data-label="Qty">
                     {editingId === line.id ? (
@@ -491,7 +500,14 @@ const InvoiceModal: React.FC<{
                         aria-label={`New quantity for ${line.itemName}`}
                       />
                     ) : (
-                      <>{line.qty.toLocaleString()} <span className="inv-uom">{line.unit}</span></>
+                      <>
+                        {line.qty.toLocaleString()} <span className="inv-uom">{line.unit}</span>
+                        {line.unitCost !== null && (
+                          <span className="inv-sub">
+                            {formatMoney(line.unitCost)} each{line.discountPct ? ` (−${line.discountPct}%)` : ''}
+                          </span>
+                        )}
+                      </>
                     )}
                   </td>
                   <td data-label="Time">{line.time}</td>
