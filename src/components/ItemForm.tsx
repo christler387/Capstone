@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Item, ItemDescriptorField } from "../types";
 import { ScannerDialog } from "./ScannerDialog";
 import { Combobox, normalizeDescriptor } from "./Combobox";
-import { getLocalCost } from "../inventoryMetrics";
+import { getDemandLevel } from "../inventoryMetrics";
 import { apiRequest } from "../apiClient";
 import { ProductImage } from "./ProductImage";
 
@@ -77,6 +77,9 @@ const parseDiscount = (text: string): number | null => {
 };
 
 const formatDiscountText = (value?: number) => (value ? `${Number(value)}%` : 'NET');
+
+const demandLabel = (level: 'HIGH' | 'MEDIUM' | 'LOW') =>
+  level === 'HIGH' ? 'High' : level === 'MEDIUM' ? 'Medium' : 'Low';
 
 const isEmptyValue = (value: unknown) =>
   value === undefined || value === null || (typeof value === "string" && value.trim() === "") || (typeof value === "number" && Number.isNaN(value));
@@ -360,7 +363,8 @@ export const ItemForm: React.FC<ItemFormProps> = ({
 
     // Stock received on an invoice: the item is created at zero, and the quantity is recorded on the invoice.
     let receive: { invoice: string; qty: number } | undefined;
-    let quantityToSave = formData.quantity;
+    // A new item starts with no stock: its quantity is entered only when it is received on an invoice.
+    let quantityToSave = isExistingItem ? formData.quantity : 0;
     if (!isExistingItem && receiveNow) {
       const invoice = receiveInvoice.trim();
       const qty = Number(formData.quantity);
@@ -752,18 +756,18 @@ export const ItemForm: React.FC<ItemFormProps> = ({
       <div className="grid-2 border-soft-no-pad p-0">
         <div className="form-group">
           <label className="label-micro">
-            Quantity {!readOnly && <span className="text-accent">*</span>}
+            Quantity {!readOnly && (isExistingItem || receiveNow) && <span className="text-accent">*</span>}
           </label>
           <input
             type="number"
             id="edit-quantity"
             className={`form-input font-mono${missingClass("quantity")}`}
             aria-invalid={isMissing("quantity")}
-            value={formData.quantity}
+            value={isExistingItem || receiveNow ? formData.quantity : 0}
             onChange={handleChange}
             min="0"
-            disabled={readOnly || isExistingItem}
-            required={!isExistingItem}
+            disabled={readOnly || isExistingItem || !receiveNow}
+            required={!isExistingItem && receiveNow}
           />
           {isExistingItem && (
             <span style={{ display: 'block', marginTop: 4, fontSize: '0.75rem', color: 'var(--ink-faint)' }}>
@@ -838,17 +842,6 @@ export const ItemForm: React.FC<ItemFormProps> = ({
             disabled={readOnly}
           />
         </div>
-        <div className="form-group">
-          <label className="label-micro">Local cost (₱)</label>
-          <input
-            type="text"
-            className="form-input font-mono"
-            value={`₱${getLocalCost(formData).toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
-            readOnly
-            tabIndex={-1}
-            aria-readonly="true"
-          />
-        </div>
       </div>
       <div className="grid-2 border-soft-no-pad p-0">
         <div className="form-group">
@@ -867,17 +860,17 @@ export const ItemForm: React.FC<ItemFormProps> = ({
         </div>
         <div className="form-group">
           <label className="label-micro">Demand</label>
-          <select
+          <input
             id="edit-demand"
             className="form-input"
-            value={formData.demand || "MEDIUM"}
-            onChange={handleChange}
-            disabled={readOnly}
-          >
-            <option value="HIGH">High</option>
-            <option value="MEDIUM">Medium</option>
-            <option value="LOW">Low</option>
-          </select>
+            value={demandLabel(getDemandLevel(formData))}
+            readOnly
+            tabIndex={-1}
+            aria-readonly="true"
+          />
+          <span style={{ display: 'block', marginTop: 4, fontSize: '0.75rem', color: 'var(--ink-faint)' }}>
+            Worked out automatically from stock out
+          </span>
         </div>
       </div>
       <div className="form-group">

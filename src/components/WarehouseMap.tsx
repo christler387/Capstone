@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AisleOrientation, Item, Movement, WarehouseAisle, WarehouseFloor, WarehouseLayout } from '../types';
 import { Modal } from './Modal';
-import { isAtReorderPoint , getReorderMetric } from '../inventoryMetrics';
+import { isAtReorderPoint , getReorderMetric, getDemandLevel } from '../inventoryMetrics';
 
 // Density uses this capacity for racks that have no capacity set. Three racks make the old 1000 per aisle.
 const DEFAULT_RACK_CAPACITY = 1000 / 3;
@@ -227,13 +227,7 @@ export const WarehouseMap: React.FC<WarehouseMapProps> = ({
 
   const getStockOutQty = (item: Item): number => getReorderMetric(item)?.totalOut ?? 0;
 
-  const getItemDemand = (item: Item): 'HIGH' | 'MEDIUM' | 'LOW' => {
-    const stockOutQty = getStockOutQty(item);
-    if (stockOutQty >= 15) return 'HIGH';
-    if (stockOutQty >= 4) return 'MEDIUM';
-    if (stockOutQty > 0) return 'LOW';
-    return item.demand || 'LOW';
-  };
+  const getItemDemand = (item: Item): 'HIGH' | 'MEDIUM' | 'LOW' => getDemandLevel(item);
 
   // The remembered tab wins; if that floor was deleted, fall back to the first floor.
   const activeFloor = layout.find(floor => floor.id === activeFloorId) ?? layout[0];

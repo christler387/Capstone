@@ -197,6 +197,28 @@ export const Stock: React.FC<StockProps> = ({
       setError(err instanceof Error ? err.message : 'Could not save the price.');
     }
   };
+  // Supplier discounts typed on the stock-in sheet, by item, until they are saved on blur or Enter.
+  const [discountDrafts, setDiscountDrafts] = useState<Record<string, string>>({});
+  // Saves a supplier discount (0 to 100 percent). The purchase cost is price less this discount.
+  const saveDiscount = async (item: Item) => {
+    const draft = discountDrafts[item.id];
+    if (draft === undefined) return;
+    setDiscountDrafts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+    const discount = draft.replace('%', '').trim() === '' ? 0 : Number(draft.replace('%', '').trim());
+    if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+      setError('Enter a discount from 0 to 100.');
+      return;
+    }
+    if (discount === (Number(item.discount) || 0)) return;
+    try {
+      await apiRequest(`/inventory/${encodeURIComponent(item.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...item, discount, updatedBy: userName }),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the discount.');
+    }
+  };
   const [isRecording, setIsRecording] = useState(false);
 
   const isIn = tab === 'in';
@@ -867,10 +889,26 @@ export const Stock: React.FC<StockProps> = ({
                           ) : (
                             <span className="inv-cost-main">{formatPeso(item.price)}</span>
                           )}
-                          <span className="inv-cost-sub">
-                            Local {formatPeso(localCost)}
-                            {discount > 0 ? <span className="inv-discount">−{discount}%</span> : <span className="inv-discount is-net">NET</span>}
-                          </span>
+                          {isAdmin && isIn && (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              className="stk-qty stk-price-input"
+                              aria-label={`Supplier discount for ${item.name}, percent`}
+                              placeholder="0%"
+                              value={discountDrafts[item.id] ?? (item.discount ? `${Number(item.discount)}%` : '')}
+                              onChange={(e) => setDiscountDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                              onBlur={() => void saveDiscount(item)}
+                              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                            />
+                          )}
+                          {/* Local cost is shown only on stock out. Stock in shows the purchase price and discount. */}
+                          {!isIn && (
+                            <span className="inv-cost-sub">
+                              Local {formatPeso(localCost)}
+                              {discount > 0 ? <span className="inv-discount">−{discount}%</span> : <span className="inv-discount is-net">NET</span>}
+                            </span>
+                          )}
                         </div>
                       ) : (
                         '—'

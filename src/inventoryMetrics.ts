@@ -24,6 +24,15 @@ export function getLocalCost(item: { price?: number; discount?: number }): numbe
   return (Number(item.price) || 0) * (1 - discount / 100);
 }
 
+// Demand is worked out from the stock-out history (units sent out), not typed in.
+// Thresholds: 15 or more units is High, 4 or more is Medium, any stock-out is Low, none is Low.
+export function getDemandLevel(item: { id?: string }): 'HIGH' | 'MEDIUM' | 'LOW' {
+  const stockOutQty = getReorderMetric({ id: item.id ?? '' })?.totalOut ?? 0;
+  if (stockOutQty >= 15) return 'HIGH';
+  if (stockOutQty >= 4) return 'MEDIUM';
+  return 'LOW';
+}
+
 // Total: quantity on hand times local cost. This is the stock value shown in the inventory.
 export function getRop(item: Item): number {
   return getReorderMetric(item)?.rop ?? 0;

@@ -1856,6 +1856,8 @@ app.post(
     const { imageFileName, ...itemData } = req.body || {};
     const item = {
       ...itemData,
+      // A new item starts with no stock. Its quantity comes only from a stock-in invoice.
+      quantity: 0,
       image: (await storeItemImage(itemData.image, imageFileName)) || undefined,
     };
     if (!item.name || !item.category) {
@@ -2921,21 +2923,26 @@ app.get(
     if (!supplierId) return res.status(400).json({ error: "Invalid supplier." });
     const [[supplier]] = await pool.query("SELECT code_prefix FROM suppliers WHERE id=?", [supplierId]);
     if (!supplier) return res.status(404).json({ error: "Supplier not found." });
-    const prefix = supplier.code_prefix;
-    // Numbering continues across all suppliers, so a code is never handed out twice.
-    const [rows] = await pool.query(
-      "SELECT supplier_item_code FROM supplier_items WHERE supplier_item_code LIKE ?",
-      [`${prefix}%`],
-    );
-    const pattern = new RegExp(`^${prefix}(\\d+)$`);
-    let highest = 0;
-    for (const row of rows) {
-      const match = pattern.exec(row.supplier_item_code);
-      if (match) highest = Math.max(highest, Number(match[1]));
-    }
-    res.json({ code: `${prefix}${String(highest + 1).padStart(4, "0")}` });
+    res.json({ code: await nextSupplierItemCode(pool, supplier.code_prefix) });
   }),
 );
+
+// The next supplier item code for a supplier prefix (for example SKY0001, then SKY0002).
+// Numbering continues across all suppliers with that prefix, so a code is never handed out twice.
+// db is the pool or a transaction connection.
+async function nextSupplierItemCode(db, prefix) {
+  const [rows] = await db.query(
+    "SELECT supplier_item_code FROM supplier_items WHERE supplier_item_code LIKE ?",
+    [`${prefix}%`],
+  );
+  const pattern = new RegExp(`^${prefix}(\\d+)$`);
+  let highest = 0;
+  for (const row of rows) {
+    const match = pattern.exec(row.supplier_item_code);
+    if (match) highest = Math.max(highest, Number(match[1]));
+  }
+  return `${prefix}${String(highest + 1).padStart(4, "0")}`;
+}
 
 // Moves an item to a new Item ID, with every record that refers to it, in the caller's transaction.
 // Returns renamed: false, with a reason, when the new ID is already used by another item.
@@ -4280,9 +4287,11 @@ app.post(
       }
       parsed.push({ itemId, qty, id: `MOV-${crypto.randomUUID()}` });
     }
+    let supplierPrefix = null;
     if (supplierId) {
-      const [[supplier]] = await pool.query("SELECT id FROM suppliers WHERE id=?", [supplierId]);
+      const [[supplier]] = await pool.query("SELECT id, code_prefix FROM suppliers WHERE id=?", [supplierId]);
       if (!supplier) return res.status(400).json({ error: "Supplier not found." });
+      supplierPrefix = supplier.code_prefix || null;
     }
 
     const date = new Date().toISOString().slice(0, 10);
@@ -4308,6 +4317,36 @@ app.post(
         if (!item) {
           await connection.rollback();
           return res.status(404).json({ error: "Item not found." });
+        }
+        // An item bought from this supplier for the first time gets the supplier's next item code automatically.
+        // The item's own ID and the invoice number are separate; nothing here changes either of them.
+        if (supplierId && supplierPrefix) {
+          const [[link]] = await connection.query(
+            "SELECT id FROM supplier_items WHERE supplier_id=? AND item_id=?",
+            [supplierId, line.itemId],
+          );
+          if (!link) {
+            const code = await nextSupplierItemCode(connection, supplierPrefix);
+            await connection.query(
+              "INSERT INTO supplier_items (supplier_id, item_id, supplier_item_code) VALUES (?, ?, ?)",
+              [supplierId, line.itemId, code],
+            );
+          }
+        }
+        // An item bought from this supplier for the first time gets the supplier's next item code automatically.
+        // The item's own ID and the invoice number are separate; nothing here changes either of them.
+        if (supplierId && supplierPrefix) {
+          const [[link]] = await connection.query(
+            "SELECT id FROM supplier_items WHERE supplier_id=? AND item_id=?",
+            [supplierId, line.itemId],
+          );
+          if (!link) {
+            const code = await nextSupplierItemCode(connection, supplierPrefix);
+            await connection.query(
+              "INSERT INTO supplier_items (supplier_id, item_id, supplier_item_code) VALUES (?, ?, ?)",
+              [supplierId, line.itemId, code],
+            );
+          }
         }
         await connection.query(
           "INSERT INTO movements (id, item_id, type, qty, movement_date, reference, supplier_id, created_by) VALUES (?, ?, 'IN', ?, ?, ?, ?, ?)",
