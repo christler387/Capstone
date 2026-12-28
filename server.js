@@ -2423,6 +2423,34 @@ async function createStockCardTables() {
     CONSTRAINT supplier_items_item_fk FOREIGN KEY (item_id) REFERENCES inventory(id) ON DELETE CASCADE
   ) ${tableOptions}`);
 
+  // Each stock-in line keeps the cost it was bought at (unit_cost, after the discount), the discount and
+  // the supplier's item ID. Stock in made before this has no cost recorded.
+  await addColumnIfMissing("movements", "unit_cost", "DECIMAL(12,2) NULL");
+  await addColumnIfMissing("movements", "discount_pct", "DECIMAL(5,2) NULL");
+  await addColumnIfMissing("movements", "supplier_item_code", "VARCHAR(64) NULL");
+
+  // One row per supplier invoice. The lines are in movements; total_amount is kept in step with them.
+  await pool.query(`CREATE TABLE IF NOT EXISTS supplier_invoices (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    invoice_no VARCHAR(64) NOT NULL,
+    supplier_id INT NULL,
+    invoice_date DATE NOT NULL,
+    total_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+    created_by VARCHAR(64) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_supplier_invoice_no (invoice_no),
+    CONSTRAINT supplier_invoices_supplier_fk FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
+  ) ${tableOptions}`);
+  // Invoices recorded before this table existed get one row each. Their totals come from the lines' costs,
+  // which are empty for old stock in, so those totals start at zero.
+  const [[invoiceCount]] = await pool.query("SELECT COUNT(*) AS count FROM supplier_invoices");
+  if (Number(invoiceCount.count) === 0) {
+    await pool.query(`INSERT IGNORE INTO supplier_invoices (invoice_no, supplier_id, invoice_date, total_amount, created_by)
+      SELECT reference, MAX(supplier_id), MIN(movement_date), COALESCE(SUM(qty * COALESCE(unit_cost, 0)), 0), MIN(created_by)
+      FROM movements WHERE type='IN' AND reference IS NOT NULL AND reference <> '' GROUP BY reference`);
+  }
+
   // Every change to an item's quantity is written here, in the same transaction as the change.
   // source_id is unique, so the same change can never be recorded twice.
   await pool.query(`CREATE TABLE IF NOT EXISTS stock_ledger (
@@ -2942,6 +2970,19 @@ async function nextSupplierItemCode(db, prefix) {
     if (match) highest = Math.max(highest, Number(match[1]));
   }
   return `${prefix}${String(highest + 1).padStart(4, "0")}`;
+}
+
+// Keeps an invoice's total in step with its lines: each line is its quantity times the cost it was bought at.
+// Call it after any change to the invoice's lines, in the same transaction.
+async function refreshSupplierInvoice(db, reference) {
+  if (!reference) return;
+  await db.query(
+    `UPDATE supplier_invoices si SET si.total_amount = (
+       SELECT COALESCE(SUM(m.qty * COALESCE(m.unit_cost, 0)), 0) FROM movements m
+       WHERE m.type = 'IN' AND m.reference = si.invoice_no)
+     WHERE si.invoice_no = ?`,
+    [reference],
+  );
 }
 
 // Moves an item to a new Item ID, with every record that refers to it, in the caller's transaction.
@@ -3486,10 +3527,12 @@ app.get(
       `SELECT COALESCE(m.reference, '') AS reference, MAX(s.name) AS supplier_name, MAX(m.supplier_id) AS supplier_id,
               DATE_FORMAT(MIN(m.movement_date), '%Y-%m-%d') AS date_str,
               DATE_FORMAT(MAX(m.created_at), '%Y-%m-%d %H:%i') AS last_str,
-              COUNT(*) AS line_count, COALESCE(SUM(m.qty), 0) AS total_qty, MIN(m.created_by) AS recorded_by
+              COUNT(*) AS line_count, COALESCE(SUM(m.qty), 0) AS total_qty, MIN(m.created_by) AS recorded_by,
+              COALESCE(MAX(si.total_amount), 0) AS total_amount
        FROM movements m
        JOIN inventory i ON i.id = m.item_id
        LEFT JOIN suppliers s ON s.id = m.supplier_id
+       LEFT JOIN supplier_invoices si ON si.invoice_no = m.reference
        WHERE m.type = 'IN'${filter}
        GROUP BY COALESCE(m.reference, '')
        ORDER BY MAX(m.created_at) DESC
@@ -3505,6 +3548,7 @@ app.get(
         lastRecorded: r.last_str,
         lineCount: Number(r.line_count) || 0,
         totalQty: Number(r.total_qty) || 0,
+        totalAmount: Number(r.total_amount) || 0,
         recordedBy: r.recorded_by || "",
       })),
     );
@@ -3520,7 +3564,8 @@ app.get(
     const [rows] = await pool.query(
       `SELECT m.id, m.item_id, i.name AS item_name, i.part_number, i.unit_of_measure, m.qty,
               DATE_FORMAT(m.movement_date, '%Y-%m-%d') AS date_str, DATE_FORMAT(m.created_at, '%H:%i') AS time_str,
-              m.created_by, m.supplier_id, s.name AS supplier_name
+              m.created_by, m.supplier_id, s.name AS supplier_name,
+              m.unit_cost, m.discount_pct, m.supplier_item_code
        FROM movements m
        JOIN inventory i ON i.id = m.item_id
        LEFT JOIN suppliers s ON s.id = m.supplier_id
@@ -3533,6 +3578,7 @@ app.get(
       supplier: rows[0]?.supplier_name || "",
       supplierId: rows[0]?.supplier_id ?? null,
       date: rows[0]?.date_str || "",
+      totalAmount: Math.round(rows.reduce((sum, r) => sum + (Number(r.qty) || 0) * (Number(r.unit_cost) || 0), 0) * 100) / 100,
       lines: rows.map((r) => ({
         id: r.id,
         itemId: r.item_id,
@@ -3540,6 +3586,9 @@ app.get(
         partNumber: r.part_number || "",
         unit: r.unit_of_measure || "PCS",
         qty: Number(r.qty) || 0,
+        unitCost: r.unit_cost === null ? null : Number(r.unit_cost),
+        discountPct: r.discount_pct === null ? null : Number(r.discount_pct),
+        supplierItemCode: r.supplier_item_code || "",
         time: r.time_str,
         recordedBy: r.created_by || "",
       })),
@@ -3564,6 +3613,7 @@ async function setStockInLineQty(connection, lineId, newQty, actorName) {
   }
   await connection.query("UPDATE inventory SET quantity = quantity + ?, version = version + 1 WHERE id=?", [diff, line.item_id]);
   await connection.query("UPDATE movements SET qty=? WHERE id=?", [newQty, line.id]);
+  await refreshSupplierInvoice(connection, line.reference);
   await recordStockLedger(connection, {
     sourceId: `EDIT-${line.id}-${crypto.randomUUID()}`,
     itemId: line.item_id,
@@ -3593,6 +3643,7 @@ async function removeStockInLine(connection, lineId, actorName, reason = "") {
   }
   await connection.query("UPDATE inventory SET quantity = quantity - ?, version = version + 1 WHERE id=?", [qty, line.item_id]);
   await connection.query("DELETE FROM movements WHERE id=?", [line.id]);
+  await refreshSupplierInvoice(connection, line.reference);
   await recordStockLedger(connection, {
     sourceId: `DELSI-${line.id}`,
     itemId: line.item_id,
@@ -3723,12 +3774,14 @@ app.delete(
 // Changes the invoice number of a past stock-in invoice. Staff send it for approval; admins make it at once.
 async function applyInvoiceRename(connection, oldRef, newRef) {
   const [[clash]] = await connection.query("SELECT 1 AS found FROM movements WHERE type='IN' AND reference=? LIMIT 1", [newRef]);
-  if (clash) return { status: 409, error: `Invoice ${newRef} already exists. Choose another number.` };
+  const [[invoiceClash]] = await connection.query("SELECT 1 AS found FROM supplier_invoices WHERE invoice_no=? LIMIT 1", [newRef]);
+  if (clash || invoiceClash) return { status: 409, error: `Invoice ${newRef} already exists. Choose another number.` };
   const [result] = await connection.query(
     "UPDATE movements SET reference=? WHERE type='IN' AND COALESCE(reference, '')=?",
     [newRef, oldRef],
   );
   if (result.affectedRows === 0) return { status: 404, error: "No stock-in lines on this invoice." };
+  if (oldRef) await connection.query("UPDATE supplier_invoices SET invoice_no=? WHERE invoice_no=?", [newRef, oldRef]);
   return { status: 200 };
 }
 
@@ -3826,6 +3879,8 @@ app.delete(
           requestedBy: actor.username, decidedBy: actor.username, status: "APPROVED",
         });
       }
+      // The invoice record goes with its last line.
+      if (reference) await connection.query("DELETE FROM supplier_invoices WHERE invoice_no=?", [reference]);
       await connection.commit();
       res.status(204).end();
     } catch (error) {
@@ -4312,45 +4367,47 @@ app.post(
           return res.status(409).json({ error: `Invoice ${reference} is already used. The next free number is ${next}.` });
         }
       }
+      // The invoice row is created once; adding lines to an existing invoice reuses it.
+      await connection.query(
+        `INSERT INTO supplier_invoices (invoice_no, supplier_id, invoice_date, created_by) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE supplier_id = COALESCE(supplier_id, VALUES(supplier_id))`,
+        [reference, supplierId, date, actor.username],
+      );
       for (const line of parsed) {
-        const [[item]] = await connection.query("SELECT quantity FROM inventory WHERE id=? FOR UPDATE", [line.itemId]);
+        const [[item]] = await connection.query(
+          "SELECT quantity, price, discount FROM inventory WHERE id=? FOR UPDATE",
+          [line.itemId],
+        );
         if (!item) {
           await connection.rollback();
           return res.status(404).json({ error: "Item not found." });
         }
+        // The cost the line is bought at: the item's price less its discount, saved with the line.
+        const discountPct = Math.min(100, Math.max(0, Number(item.discount) || 0));
+        const unitCost = Math.round((Number(item.price) || 0) * (1 - discountPct / 100) * 100) / 100;
         // An item bought from this supplier for the first time gets the supplier's next item code automatically.
         // The item's own ID and the invoice number are separate; nothing here changes either of them.
+        let supplierItemCode = null;
         if (supplierId && supplierPrefix) {
           const [[link]] = await connection.query(
-            "SELECT id FROM supplier_items WHERE supplier_id=? AND item_id=?",
+            "SELECT supplier_item_code FROM supplier_items WHERE supplier_id=? AND item_id=?",
             [supplierId, line.itemId],
           );
-          if (!link) {
-            const code = await nextSupplierItemCode(connection, supplierPrefix);
+          if (link) {
+            supplierItemCode = link.supplier_item_code;
+          } else {
+            supplierItemCode = await nextSupplierItemCode(connection, supplierPrefix);
             await connection.query(
               "INSERT INTO supplier_items (supplier_id, item_id, supplier_item_code) VALUES (?, ?, ?)",
-              [supplierId, line.itemId, code],
-            );
-          }
-        }
-        // An item bought from this supplier for the first time gets the supplier's next item code automatically.
-        // The item's own ID and the invoice number are separate; nothing here changes either of them.
-        if (supplierId && supplierPrefix) {
-          const [[link]] = await connection.query(
-            "SELECT id FROM supplier_items WHERE supplier_id=? AND item_id=?",
-            [supplierId, line.itemId],
-          );
-          if (!link) {
-            const code = await nextSupplierItemCode(connection, supplierPrefix);
-            await connection.query(
-              "INSERT INTO supplier_items (supplier_id, item_id, supplier_item_code) VALUES (?, ?, ?)",
-              [supplierId, line.itemId, code],
+              [supplierId, line.itemId, supplierItemCode],
             );
           }
         }
         await connection.query(
-          "INSERT INTO movements (id, item_id, type, qty, movement_date, reference, supplier_id, created_by) VALUES (?, ?, 'IN', ?, ?, ?, ?, ?)",
-          [line.id, line.itemId, line.qty, date, reference, supplierId, actor.username],
+          `INSERT INTO movements (id, item_id, type, qty, movement_date, reference, supplier_id, created_by,
+             unit_cost, discount_pct, supplier_item_code)
+           VALUES (?, ?, 'IN', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [line.id, line.itemId, line.qty, date, reference, supplierId, actor.username, unitCost, discountPct, supplierItemCode],
         );
         await connection.query(
           "UPDATE inventory SET quantity = GREATEST(0, quantity + ?), version = version + 1 WHERE id=?",
@@ -4368,6 +4425,7 @@ app.post(
           recordedBy: actor.username,
         });
       }
+      await refreshSupplierInvoice(connection, reference);
       await connection.commit();
       res.status(201).json({ invoice: reference, lines: parsed.length });
     } catch (error) {

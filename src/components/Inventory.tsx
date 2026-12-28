@@ -7,7 +7,6 @@ import { Suspense, lazy } from 'react';
 const BarcodeScanner = lazy(() => import('./BarcodeScanner').then((m) => ({ default: m.BarcodeScanner })));
 import { apiRequest } from '../apiClient';
 import { ProductImage } from './ProductImage';
-import { getLocalCost } from '../inventoryMetrics';
 
 interface InventoryProps {
   summary: InventorySummary | null;
@@ -293,7 +292,6 @@ export const Inventory: React.FC<InventoryProps> = ({
             <span role="columnheader">Location</span>
             <span role="columnheader" className="num">Stock</span>
             <span role="columnheader" className="num">Purch. cost</span>
-            <span role="columnheader" className="num">Local cost</span>
             <span role="columnheader" className="num">{isAdmin ? 'Actions' : 'Locate'}</span>
           </div>
 
@@ -307,7 +305,6 @@ export const Inventory: React.FC<InventoryProps> = ({
           {pageItems.map(i => {
             const needsReorder = Boolean(i.needsReorder);
             const reorderQuantity = (i.reorderQuantity ?? 0);
-            const discount = Number(i.discount) || 0;
             return (
               <div
                 key={i.id}
@@ -404,11 +401,6 @@ export const Inventory: React.FC<InventoryProps> = ({
                 </div>
 
                 <span className="inv-price-cell" role="cell">{formatPeso(i.price)}</span>
-
-                <div className="inv-local" role="cell">
-                  <span className="inv-local-value">{formatPeso(getLocalCost(i))}</span>
-                  {discount > 0 ? <span className="inv-discount">−{discount}%</span> : <span className="inv-discount is-net">NET</span>}
-                </div>
 
                 <span className="inv-actions" role="cell">
                   <button
