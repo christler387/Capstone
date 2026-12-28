@@ -9963,3 +9963,11 @@ tr.is-void td { opacity: 0.5; text-decoration: line-through; }
 }
 
 .stk-code-input { width: 100%; min-width: 110px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border, rgba(127, 127, 127, 0.35)); background: inherit; color: inherit; text-transform: uppercase; }
+
+/* Stock in: the purchase cost box is narrower than the Local cost column beside it. */
+.stk-table td[data-label="Purch. cost"] .stk-price-input,
+.stk-table td[data-label="Purch. cost"] input {
+  width: 96px;
+  max-width: 100%;
+  margin-right: 0.75rem;
+}

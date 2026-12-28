@@ -160,6 +160,8 @@ export const Stock: React.FC<StockProps> = ({
   const [invoiceLines, setInvoiceLines] = useState<Array<{ id: string; itemId: string; itemName: string; qty: number; unit: string }>>([]);
   // The line being dragged to a new position.
   const [dragItemId, setDragItemId] = useState<string | null>(null);
+  // The item just added or chosen on stock in. It stays in the details while its quantity is empty.
+  const [focusItemId, setFocusItemId] = useState<string | null>(null);
   // The order of the rows the user has dragged into. Rows not in it keep their place at the end.
   const [rowOrder, setRowOrder] = useState<string[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: number; name: string; supplierId: string; isActive: boolean }[]>([]);
@@ -264,6 +266,7 @@ export const Stock: React.FC<StockProps> = ({
     if (!itemById.has(newItemId)) return;
     // A new item goes onto the stock-in sheet, and the screen opens on stock in.
     setTab('in');
+    setFocusItemId(newItemId);
     setSheets((prev) => ({ ...prev, in: addLine(prev.in, newItemId) }));
   }, [newItemId]);
 
@@ -280,6 +283,7 @@ export const Stock: React.FC<StockProps> = ({
   };
 
   const addItemToSheet = (itemId: string) => {
+    setFocusItemId(itemId);
     updateSheet((current) => addLine(current, itemId));
     setSearch('');
   };
@@ -373,6 +377,86 @@ export const Stock: React.FC<StockProps> = ({
   );
   const saleSalesTotal = rows.reduce((sum, row) => sum + row.saleTotal, 0);
   const saleProfitTotal = rows.reduce((sum, row) => sum + row.saleProfit, 0);
+
+  // One stock-in row in the receiving-report layout: product ID, quantity, UOM, name, discount, purchase cost,
+  // local cost, extension (quantity times local cost), location.
+  const renderStockInRow = (entry: (typeof orderedRows)[number]) => {
+    if (entry.kind === 'recorded') {
+      const { line } = entry;
+      return (
+        <tr key={entry.key} className={`is-recorded ${dragItemId === entry.key ? 'is-dragging' : ''}`}>
+          <td data-label="Product ID"><span className="stk-code">{line.itemId}</span> <span className="stk-item-meta">already on this invoice</span></td>
+          <td className="num" data-label="Quantity">{line.qty.toLocaleString()}</td>
+          <td data-label="UOM">{line.unit}</td>
+          <td data-label="Product name">{line.itemName}</td>
+          <td className="num" data-label="Discount">—</td>
+          <td className="num" data-label="Purch. cost">—</td>
+          <td className="num" data-label="Local cost">—</td>
+          <td className="num" data-label="Extension">—</td>
+          <td data-label="Location">—</td>
+          <td />
+        </tr>
+      );
+    }
+    const { line, item } = entry.row;
+    const discount = Number(item?.discount) || 0;
+    const localCost = item ? getLocalCost(item) : 0;
+    const extension = localCost * line.qty;
+    return (
+      <tr key={entry.key} className={dragItemId === entry.key ? 'is-dragging' : ''}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          if (dragItemId) moveRow(dragItemId, entry.key);
+          setDragItemId(null);
+        }}
+      >
+        <td data-label="Product ID">
+          <span className="stk-grip" draggable title="Drag to change the order" aria-label="Drag to change the order"
+            onDragStart={(event) => { event.dataTransfer.setData('text/plain', entry.key); setDragItemId(entry.key); }}
+            onDragEnd={() => setDragItemId(null)}
+          >
+            <i className="bx bx-move-vertical" aria-hidden="true"></i>
+          </span>
+          <span className="stk-code">{line.itemId}</span>
+        </td>
+        <td className="num stk-qty-cell" data-label="Quantity">
+          <input type="number" inputMode="numeric" min="1" className="stk-qty" aria-label={`Quantity for ${item?.name ?? line.itemId}`}
+            value={line.qty || ''} placeholder="0" onChange={(event) => setQty(line.itemId, event.target.value)} />
+        </td>
+        <td data-label="UOM">{item?.unitOfMeasure || 'PCS'}</td>
+        <td data-label="Product name">
+          <span className="stk-item-name">{item?.name ?? 'Unknown item'}</span>
+          {item?.compatibleVehicles && <span className="stk-item-meta">{item.compatibleVehicles}</span>}
+        </td>
+        <td className="num" data-label="Discount">
+          {item && isAdmin ? (
+            <input type="text" inputMode="decimal" className="stk-qty stk-price-input" aria-label={`Supplier discount for ${item.name}, percent`}
+              placeholder="0%" value={discountDrafts[item.id] ?? (item.discount ? `${Number(item.discount)}%` : '')}
+              onChange={(e) => setDiscountDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+              onBlur={() => void saveDiscount(item)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+          ) : (discount ? `${discount}%` : 'NET')}
+        </td>
+        <td className="num" data-label="Purch. cost">
+          {item && isAdmin ? (
+            <input type="number" min="0" step="0.01" inputMode="decimal" className="stk-qty stk-price-input" aria-label={`Purchase price for ${item.name}`}
+              value={priceDrafts[item.id] ?? String(item.price)}
+              onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+              onBlur={() => void savePrice(item)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+          ) : (item ? formatPeso(item.price) : '—')}
+        </td>
+        <td className="num" data-label="Local cost">{item ? formatPeso(localCost) : '—'}</td>
+        <td className="num inv-total" data-label="Extension">{line.qty > 0 ? formatPeso(extension) : '—'}</td>
+        <td data-label="Location">{item?.rack || '—'}{item?.level ? ` · ${item.level}` : ''}</td>
+        <td className="stk-remove-cell" data-label="">
+          <button type="button" className="stk-remove" aria-label={`Remove ${item?.name ?? line.itemId}`} title="Remove from sheet"
+            onClick={() => removeLine(line.itemId)}>
+            <i className="bx bx-x" aria-hidden="true"></i>
+          </button>
+        </td>
+      </tr>
+    );
+  };
 
   const totalUnits = lines.reduce((sum, line) => sum + line.qty, 0);
   const totalValue = rows.reduce((sum, row) => sum + row.lineTotal, 0);
@@ -753,7 +837,21 @@ export const Stock: React.FC<StockProps> = ({
         <div className="stk-table-wrap">
           <table className="stk-table stack-phone">
             <thead>
-              <tr>
+              {isIn ? (
+                <tr>
+                <th scope="col">Product ID</th>
+                <th scope="col" className="num">Quantity</th>
+                <th scope="col">UOM</th>
+                <th scope="col">Product name</th>
+                <th scope="col" className="num">Discount</th>
+                <th scope="col" className="num">Purch. cost</th>
+                <th scope="col" className="num">Local cost</th>
+                <th scope="col" className="num">Extension</th>
+                <th scope="col">Location</th>
+                <th scope="col" aria-label="Remove line" />
+              </tr>
+              ) : (
+                <tr>
                 <th scope="col">Item</th>
                 <th scope="col" className="num">On hand</th>
                 <th scope="col" className="num">{isIn ? 'Add' : 'Deduct'}</th>
@@ -771,16 +869,23 @@ export const Stock: React.FC<StockProps> = ({
                 <th scope="col" className="num">After</th>
                 <th scope="col" aria-label="Remove line" />
               </tr>
+              )}
             </thead>
             <tbody>
               {orderedRows.length === 0 && (
                 <tr>
-                  <td colSpan={isIn ? 7 : 9} className="stk-empty">
+                  <td colSpan={isIn ? 10 : 9} className="stk-empty">
                     No items yet. Search for an item above or scan its barcode.
                   </td>
                 </tr>
               )}
               {orderedRows.map((entry) => {
+                if (isIn && entry.kind === 'new' && entry.row.line.qty <= 0 && entry.row.line.itemId !== focusItemId) {
+                  return null;
+                }
+                if (isIn) {
+                  return renderStockInRow(entry);
+                }
                 if (entry.kind === 'recorded') {
                   const { line } = entry;
                   return (
