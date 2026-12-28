@@ -262,7 +262,9 @@ export const Stock: React.FC<StockProps> = ({
     if (!newItemId || newItemId === seenNewItemId.current) return;
     seenNewItemId.current = newItemId;
     if (!itemById.has(newItemId)) return;
-    setSheets((prev) => ({ ...prev, [tab]: addLine(prev[tab], newItemId) }));
+    // A new item goes onto the stock-in sheet, and the screen opens on stock in.
+    setTab('in');
+    setSheets((prev) => ({ ...prev, in: addLine(prev.in, newItemId) }));
   }, [newItemId]);
 
   const changeTab = (next: Tab) => {
