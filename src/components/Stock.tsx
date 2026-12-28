@@ -178,46 +178,72 @@ export const Stock: React.FC<StockProps> = ({
   // Staff have the same features as admins.
   const isAdmin = true;
 
+  // Saved prices and discounts stay on screen until the inventory list has caught up with the save, so the
+  // old value never flashes back. base is the value before the save; the saved value is shown only while the item
+  // still has that base.
+  const [savedPrices, setSavedPrices] = useState<Record<string, { value: number; base: number }>>({});
+  const [savedDiscounts, setSavedDiscounts] = useState<Record<string, { value: number; base: number }>>({});
+  // Supplier discounts typed on the stock-in sheet, by item, until they are saved on blur or Enter.
+  const [discountDrafts, setDiscountDrafts] = useState<Record<string, string>>({});
+
+  const priceText = (item: Item): string => {
+    if (priceDrafts[item.id] !== undefined) return priceDrafts[item.id];
+    const saved = savedPrices[item.id];
+    return String(saved && saved.base === item.price ? saved.value : item.price);
+  };
+  const discountText = (item: Item): string => {
+    if (discountDrafts[item.id] !== undefined) return discountDrafts[item.id];
+    const current = Number(item.discount) || 0;
+    const saved = savedDiscounts[item.id];
+    const value = saved && saved.base === current ? saved.value : current;
+    return value ? `${value}%` : '';
+  };
+
   // Saves a purchase price typed on the sheet. It is the item's price, so it is saved on the item.
   const savePrice = async (item: Item) => {
     const draft = priceDrafts[item.id];
     if (draft === undefined) return;
+    setPriceDrafts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
     const price = draft.trim() === '' ? 0 : Number(draft);
     if (!Number.isFinite(price) || price < 0) {
       setError('Enter a price of zero or more.');
-      setPriceDrafts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
       return;
     }
-    setPriceDrafts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
     if (price === item.price) return;
+    const base = item.price;
+    setSavedPrices((prev) => ({ ...prev, [item.id]: { value: price, base } }));
     try {
       await apiRequest(`/inventory/${encodeURIComponent(item.id)}`, {
         method: 'PUT',
         body: JSON.stringify({ ...item, price, updatedBy: userName }),
       });
     } catch (err) {
+      setSavedPrices((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
       setError(err instanceof Error ? err.message : 'Could not save the price.');
     }
   };
-  // Supplier discounts typed on the stock-in sheet, by item, until they are saved on blur or Enter.
-  const [discountDrafts, setDiscountDrafts] = useState<Record<string, string>>({});
+
   // Saves a supplier discount (0 to 100 percent). The purchase cost is price less this discount.
   const saveDiscount = async (item: Item) => {
     const draft = discountDrafts[item.id];
     if (draft === undefined) return;
     setDiscountDrafts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
-    const discount = draft.replace('%', '').trim() === '' ? 0 : Number(draft.replace('%', '').trim());
+    const text = draft.replace('%', '').trim();
+    const discount = text === '' ? 0 : Number(text);
     if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
       setError('Enter a discount from 0 to 100.');
       return;
     }
-    if (discount === (Number(item.discount) || 0)) return;
+    const current = Number(item.discount) || 0;
+    if (discount === current) return;
+    setSavedDiscounts((prev) => ({ ...prev, [item.id]: { value: discount, base: current } }));
     try {
       await apiRequest(`/inventory/${encodeURIComponent(item.id)}`, {
         method: 'PUT',
         body: JSON.stringify({ ...item, discount, updatedBy: userName }),
       });
     } catch (err) {
+      setSavedDiscounts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
       setError(err instanceof Error ? err.message : 'Could not save the discount.');
     }
   };
@@ -431,7 +457,7 @@ export const Stock: React.FC<StockProps> = ({
         <td className="num" data-label="Discount">
           {item && isAdmin ? (
             <input type="text" inputMode="decimal" className="stk-qty stk-price-input" aria-label={`Supplier discount for ${item.name}, percent`}
-              placeholder="0%" value={discountDrafts[item.id] ?? (item.discount ? `${Number(item.discount)}%` : '')}
+              placeholder="0%" value={discountText(item)}
               onChange={(e) => setDiscountDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
               onBlur={() => void saveDiscount(item)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
           ) : (discount ? `${discount}%` : 'NET')}
@@ -439,7 +465,7 @@ export const Stock: React.FC<StockProps> = ({
         <td className="num" data-label="Purch. cost">
           {item && isAdmin ? (
             <input type="number" min="0" step="0.01" inputMode="decimal" className="stk-qty stk-price-input" aria-label={`Purchase price for ${item.name}`}
-              value={priceDrafts[item.id] ?? String(item.price)}
+              value={priceText(item)}
               onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
               onBlur={() => void savePrice(item)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
           ) : (item ? formatPeso(item.price) : '—')}
@@ -991,7 +1017,7 @@ export const Stock: React.FC<StockProps> = ({
                               inputMode="decimal"
                               className="stk-qty stk-price-input"
                               aria-label={`Purchase price for ${item.name}`}
-                              value={priceDrafts[item.id] ?? String(item.price)}
+                              value={priceText(item)}
                               onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
                               onBlur={() => void savePrice(item)}
                               onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
@@ -1006,7 +1032,7 @@ export const Stock: React.FC<StockProps> = ({
                               className="stk-qty stk-price-input"
                               aria-label={`Supplier discount for ${item.name}, percent`}
                               placeholder="0%"
-                              value={discountDrafts[item.id] ?? (item.discount ? `${Number(item.discount)}%` : '')}
+                              value={discountText(item)}
                               onChange={(e) => setDiscountDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
                               onBlur={() => void saveDiscount(item)}
                               onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
