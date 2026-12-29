@@ -7195,12 +7195,6 @@ input[type='date']:focus, select:focus, textarea:focus {
 }
 
 
-.stk-sell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
 
 .stk-sell-disc {
   display: inline-flex;
@@ -7210,16 +7204,12 @@ input[type='date']:focus, select:focus, textarea:focus {
   font-size: 0.8125rem;
 }
 
-.stk-table td[data-label="Selling price"] {
-  padding-left: 20px;
-}
-
 .stk-table td[data-label="Selling price"] .stk-price-input {
   width: 96px;
 }
 
-.stk-table td[data-label="Selling price"] .stk-net-hint {
-  margin-top: 0;
+.stk-table td[data-label="Disc."] {
+  white-space: nowrap;
 }
 
 .stk-disc-input {

@@ -905,6 +905,7 @@ const [isRecording, setIsRecording] = useState(false);
                 ) : (
                   <>
                     <th scope="col" className="num">Selling price</th>
+                    <th scope="col" className="num">Disc.</th>
                     <th scope="col" className="num">Sales</th>
                     <th scope="col" className="num">Profit</th>
                   </>
@@ -918,7 +919,7 @@ const [isRecording, setIsRecording] = useState(false);
             <tbody>
               {orderedRows.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="stk-empty">
+                  <td colSpan={10} className="stk-empty">
                     No items yet. Search for an item above or scan its barcode.
                   </td>
                 </tr>
@@ -1064,39 +1065,39 @@ const [isRecording, setIsRecording] = useState(false);
                     ) : (
                       <>
                         <td className="num" data-label="Selling price">
-                          <div className="stk-sell">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            inputMode="decimal"
+                            className="stk-qty stk-price-input"
+                            aria-label={`Selling price for ${item?.name ?? line.itemId}`}
+                            placeholder="0.00"
+                            value={sellPrices[line.itemId] ?? ''}
+                            onChange={(e) => setSellPrices((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
+                          />
+                        </td>
+                        <td className="num" data-label="Disc.">
+                          <span className="stk-sell-disc">
                             <input
                               type="number"
                               min="0"
+                              max="100"
                               step="0.01"
                               inputMode="decimal"
-                              className="stk-qty stk-price-input"
-                              aria-label={`Selling price for ${item?.name ?? line.itemId}`}
-                              placeholder="0.00"
-                              value={sellPrices[line.itemId] ?? ''}
-                              onChange={(e) => setSellPrices((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
+                              className="stk-qty stk-disc-input"
+                              aria-label={`Discount on the selling price for ${item?.name ?? line.itemId}, percent`}
+                              placeholder="0"
+                              value={saleDiscounts[line.itemId] ?? ''}
+                              onChange={(e) => setSaleDiscounts((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
                             />
-                            <span className="stk-sell-disc">
-                              <input
-                                type="number"
-                                min="0"
-                                max="100"
-                                step="0.01"
-                                inputMode="decimal"
-                                className="stk-qty stk-disc-input"
-                                aria-label={`Discount on the selling price for ${item?.name ?? line.itemId}, percent`}
-                                placeholder="0"
-                                value={saleDiscounts[line.itemId] ?? ''}
-                                onChange={(e) => setSaleDiscounts((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
-                              />
-                              %
-                            </span>
-                          </div>
+                            %
+                          </span>
                           {sellPrice > 0 && sellPrice !== (Number(sellPrices[line.itemId]) || 0) && (
                             <span className="stk-net-hint">Net {formatPeso(sellPrice)}</span>
                           )}
                         </td>
-                        <td className="num inv-total" data-label="Sales">{sellPrice > 0 && line.qty > 0 ? formatPeso(saleTotal) : '—'}</td>
+<td className="num inv-total" data-label="Sales">{sellPrice > 0 && line.qty > 0 ? formatPeso(saleTotal) : '—'}</td>
                         <td className={`num ${saleProfit < 0 ? 'stk-loss' : ''}`} data-label="Profit">
                           {sellPrice > 0 && line.qty > 0 ? formatPeso(saleProfit) : '—'}
                         </td>
