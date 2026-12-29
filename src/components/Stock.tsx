@@ -46,6 +46,9 @@ type Tab = 'in' | 'out';
 interface Line {
   itemId: string;
   qty: number;
+  // Purchase price and discount typed on the stock-in sheet. They are saved with the invoice when it is recorded.
+  price?: number;
+  discount?: number;
 }
 
 const MAX_SUGGESTIONS = 8;
@@ -178,29 +181,24 @@ export const Stock: React.FC<StockProps> = ({
   // Staff have the same features as admins.
   const isAdmin = true;
 
-  // Saved prices and discounts stay on screen until the inventory list has caught up with the save, so the
-  // old value never flashes back. base is the value before the save; the saved value is shown only while the item
-  // still has that base.
-  const [savedPrices, setSavedPrices] = useState<Record<string, { value: number; base: number }>>({});
-  const [savedDiscounts, setSavedDiscounts] = useState<Record<string, { value: number; base: number }>>({});
-  // Supplier discounts typed on the stock-in sheet, by item, until they are saved on blur or Enter.
+  // Purchase prices and discounts typed on the stock-in sheet, by item, until they are kept on the sheet line.
+  // They are saved with the invoice when it is recorded, so the item's price always matches the receiving report.
   const [discountDrafts, setDiscountDrafts] = useState<Record<string, string>>({});
+
+  const sheetLineFor = (itemId: string) => sheets.in.find((line) => line.itemId === itemId);
 
   const priceText = (item: Item): string => {
     if (priceDrafts[item.id] !== undefined) return priceDrafts[item.id];
-    const saved = savedPrices[item.id];
-    return String(saved && saved.base === item.price ? saved.value : item.price);
+    return String(sheetLineFor(item.id)?.price ?? item.price);
   };
   const discountText = (item: Item): string => {
     if (discountDrafts[item.id] !== undefined) return discountDrafts[item.id];
-    const current = Number(item.discount) || 0;
-    const saved = savedDiscounts[item.id];
-    const value = saved && saved.base === current ? saved.value : current;
-    return value ? `${value}%` : '';
+    const discount = sheetLineFor(item.id)?.discount ?? (Number(item.discount) || 0);
+    return discount ? `${discount}%` : '';
   };
 
-  // Saves a purchase price typed on the sheet. It is the item's price, so it is saved on the item.
-  const savePrice = async (item: Item) => {
+  // Keeps a purchase price typed on the sheet with its line. The item's price changes when the invoice is recorded.
+  const savePrice = (item: Item) => {
     const draft = priceDrafts[item.id];
     if (draft === undefined) return;
     setPriceDrafts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
@@ -209,22 +207,14 @@ export const Stock: React.FC<StockProps> = ({
       setError('Enter a price of zero or more.');
       return;
     }
-    if (price === item.price) return;
-    const base = item.price;
-    setSavedPrices((prev) => ({ ...prev, [item.id]: { value: price, base } }));
-    try {
-      await apiRequest(`/inventory/${encodeURIComponent(item.id)}`, {
-        method: 'PUT',
-        body: JSON.stringify({ ...item, price, updatedBy: userName }),
-      });
-    } catch (err) {
-      setSavedPrices((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
-      setError(err instanceof Error ? err.message : 'Could not save the price.');
-    }
+    setSheets((prev) => ({
+      ...prev,
+      in: prev.in.map((line) => (line.itemId === item.id ? { ...line, price: price === item.price ? undefined : price } : line)),
+    }));
   };
 
-  // Saves a supplier discount (0 to 100 percent). The purchase cost is price less this discount.
-  const saveDiscount = async (item: Item) => {
+  // Keeps a supplier discount (0 to 100 percent) typed on the sheet with its line.
+  const saveDiscount = (item: Item) => {
     const draft = discountDrafts[item.id];
     if (draft === undefined) return;
     setDiscountDrafts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
@@ -235,19 +225,12 @@ export const Stock: React.FC<StockProps> = ({
       return;
     }
     const current = Number(item.discount) || 0;
-    if (discount === current) return;
-    setSavedDiscounts((prev) => ({ ...prev, [item.id]: { value: discount, base: current } }));
-    try {
-      await apiRequest(`/inventory/${encodeURIComponent(item.id)}`, {
-        method: 'PUT',
-        body: JSON.stringify({ ...item, discount, updatedBy: userName }),
-      });
-    } catch (err) {
-      setSavedDiscounts((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
-      setError(err instanceof Error ? err.message : 'Could not save the discount.');
-    }
+    setSheets((prev) => ({
+      ...prev,
+      in: prev.in.map((line) => (line.itemId === item.id ? { ...line, discount: discount === current ? undefined : discount } : line)),
+    }));
   };
-  const [isRecording, setIsRecording] = useState(false);
+const [isRecording, setIsRecording] = useState(false);
 
   const isIn = tab === 'in';
   const lines = sheets[tab];
@@ -425,8 +408,8 @@ export const Stock: React.FC<StockProps> = ({
       );
     }
     const { line, item } = entry.row;
-    const discount = Number(item?.discount) || 0;
-    const localCost = item ? getLocalCost(item) : 0;
+    const discount = line.discount ?? (Number(item?.discount) || 0);
+    const localCost = item ? getLocalCost({ price: line.price ?? item.price, discount }) : 0;
     const extension = localCost * line.qty;
     return (
       <tr key={entry.key} className={dragItemId === entry.key ? 'is-dragging' : ''}
@@ -596,7 +579,7 @@ export const Stock: React.FC<StockProps> = ({
             reference: stockInInvoice.trim(),
             supplierId: stockInSupplierId ? Number(stockInSupplierId) : null,
             addToExisting,
-            lines: pending.map((line) => ({ itemId: line.itemId, qty: line.qty })),
+            lines: pending.map((line) => ({ itemId: line.itemId, qty: line.qty, price: line.price, discount: line.discount })),
           }),
         });
         setSheets((prev) => ({ ...prev, in: [] }));

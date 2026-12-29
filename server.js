@@ -2053,6 +2053,12 @@ app.put(
           newQuantity = requested;
         }
         item.quantity = newQuantity;
+        // Price and discount change only through the receiving report, and an admin may set them on the item.
+        // Anyone else's values are kept as they are.
+        if (!isAdmin(actor)) {
+          item.price = current.price;
+          item.discount = current.discount;
+        }
         const values = inventoryValues(itemId, item).slice(1); // drop id; it goes in WHERE
         await connection.query(
           `UPDATE inventory SET name=?, category=?, barcode=?, quantity=?, price=?, rack=?, level=?, size=?, weight=?, demand=?, compatible_vehicles=?, image=?, ordering_cost=?, holding_cost=?, lead_time_days=?, safety_stock=?, discount=?, ${ITEM_DESCRIPTOR_COLUMNS.map((column) => `${column}=?`).join(", ")}, version = version + 1 WHERE id=?`,
@@ -2092,14 +2098,7 @@ app.put(
             balanceAfter: await currentItemQuantity(connection, itemId),
             recordedBy: actorName,
           });
-          // A staff member's price change is recorded as a request that is approved at once, so the audit trail shows it.
-          if (!isAdmin(actor)) {
-            await recordChangeRequest(connection, {
-              type: "PRICE_CHANGE", targetId: itemId, invoice: "", itemId, itemName: String(item.name || itemId),
-              oldValue: oldPrice, newValue: newPrice, reason: description, requestedBy: actorName,
-              status: "APPROVED", decidedBy: "Automatic", note: "Approved automatically; the change is audited.",
-            });
-          }
+
         }
         await connection.commit();
         return { status: 200, version: Number(current.version) + 1 };
@@ -4364,7 +4363,15 @@ app.post(
       if (!itemId || !Number.isInteger(qty) || qty < 1) {
         return res.status(400).json({ error: "Every item needs a quantity of at least 1." });
       }
-      parsed.push({ itemId, qty, id: `MOV-${crypto.randomUUID()}` });
+      const price = line?.price === undefined || line?.price === null || line?.price === "" ? null : Number(line.price);
+      const discount = line?.discount === undefined || line?.discount === null || line?.discount === "" ? null : Number(line.discount);
+      if (price !== null && (!Number.isFinite(price) || price < 0)) {
+        return res.status(400).json({ error: "Enter a purchase price of zero or more." });
+      }
+      if (discount !== null && (!Number.isFinite(discount) || discount < 0 || discount > 100)) {
+        return res.status(400).json({ error: "Enter a discount from 0 to 100." });
+      }
+      parsed.push({ itemId, qty, price: price === null ? null : round2(price), discount, id: `MOV-${crypto.randomUUID()}` });
     }
     let supplierPrefix = null;
     if (supplierId) {
@@ -4399,7 +4406,7 @@ app.post(
       );
       for (const line of parsed) {
         const [[item]] = await connection.query(
-          "SELECT quantity, price, discount FROM inventory WHERE id=? FOR UPDATE",
+          "SELECT name, quantity, price, discount FROM inventory WHERE id=? FOR UPDATE",
           [line.itemId],
         );
         if (!item) {
@@ -4407,8 +4414,39 @@ app.post(
           return res.status(404).json({ error: "Item not found." });
         }
         // The cost the line is bought at: the item's price less its discount, saved with the line.
-        const discountPct = Math.min(100, Math.max(0, Number(item.discount) || 0));
-        const unitCost = Math.round((Number(item.price) || 0) * (1 - discountPct / 100) * 100) / 100;
+        // The receiving report sets the item's price and discount. A line without them keeps the item's own.
+        const oldPrice = round2(item.price);
+        const oldDiscount = Number(item.discount) || 0;
+        const newPrice = line.price ?? oldPrice;
+        const newDiscount = line.discount ?? oldDiscount;
+        if (newPrice !== oldPrice || newDiscount !== oldDiscount) {
+          const parts = [];
+          if (newPrice !== oldPrice) parts.push(`Price changed from ${oldPrice.toFixed(2)} to ${newPrice.toFixed(2)}`);
+          if (newDiscount !== oldDiscount) parts.push(`Discount changed from ${oldDiscount}% to ${newDiscount}%`);
+          const description = parts.join("; ");
+          await connection.query("UPDATE inventory SET price=?, discount=? WHERE id=?", [newPrice, newDiscount, line.itemId]);
+          await recordStockLedger(connection, {
+            sourceId: `PRICE-${crypto.randomUUID()}`,
+            itemId: line.itemId,
+            type: "PRICE_CHANGE",
+            reference,
+            description,
+            qtyIn: 0,
+            qtyOut: 0,
+            balanceAfter: await currentItemQuantity(connection, line.itemId),
+            recordedBy: actor.username,
+          });
+          if (!isAdmin(actor)) {
+            await recordChangeRequest(connection, {
+              type: "PRICE_CHANGE", targetId: line.itemId, invoice: reference, itemId: line.itemId,
+              itemName: String(item.name || line.itemId), oldValue: oldPrice, newValue: newPrice, reason: description,
+              requestedBy: actor.username, status: "APPROVED", decidedBy: "Automatic",
+              note: "Approved automatically; the change is audited.",
+            });
+          }
+        }
+        const discountPct = Math.min(100, Math.max(0, newDiscount));
+        const unitCost = Math.round((Number(newPrice) || 0) * (1 - discountPct / 100) * 100) / 100;
         // An item bought from this supplier for the first time gets the supplier's next item code automatically.
         // The item's own ID and the invoice number are separate; nothing here changes either of them.
         let supplierItemCode = null;

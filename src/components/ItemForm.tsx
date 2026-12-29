@@ -135,6 +135,8 @@ export const ItemForm: React.FC<ItemFormProps> = ({
   );
   // A saved item's quantity changes only through stock in and stock out.
   const isExistingItem = item?.version !== undefined;
+  // Price and discount of an existing item come from the receiving report. Only an admin may change them here.
+  const priceLocked = isExistingItem && !isAdmin;
   const [formData, setFormData] = useState<ItemFormData>({
     id: "",
     name: "",
@@ -782,9 +784,14 @@ export const ItemForm: React.FC<ItemFormProps> = ({
             onChange={handleChange}
             min="0"
             step="0.01"
-            disabled={readOnly}
+            disabled={readOnly || priceLocked}
             required
           />
+          {priceLocked && (
+            <span style={{ display: 'block', marginTop: 4, fontSize: '0.75rem', color: 'var(--ink-faint)' }}>
+              Set by the receiving report on stock in. Only an admin can change it here.
+            </span>
+          )}
         </div>
       </div>
       <div className="grid-2 border-soft-no-pad p-0">
@@ -813,8 +820,13 @@ export const ItemForm: React.FC<ItemFormProps> = ({
               setDiscountText(discountText.trim().toUpperCase() === 'NET' ? 'NET' : formatDiscountText(parsed));
               setFormData((prev) => ({ ...prev, discount: parsed }));
             }}
-            disabled={readOnly}
+            disabled={readOnly || priceLocked}
           />
+          {priceLocked && (
+            <span style={{ display: 'block', marginTop: 4, fontSize: '0.75rem', color: 'var(--ink-faint)' }}>
+              Set by the receiving report on stock in. Only an admin can change it here.
+            </span>
+          )}
         </div>
       </div>
       <div className="grid-2 border-soft-no-pad p-0">
