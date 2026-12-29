@@ -159,6 +159,8 @@ export const Stock: React.FC<StockProps> = ({
   }, [saleCustomer]);
 
   const [stockInSupplierId, setStockInSupplierId] = useState('');
+  // The supplier's own invoice number for this receiving report. Optional.
+  const [stockInSupplierInvoice, setStockInSupplierInvoice] = useState('');
   // Lines already recorded on the invoice number typed above, so the sheet reads as the whole invoice.
   const [invoiceLines, setInvoiceLines] = useState<Array<{ id: string; itemId: string; itemName: string; qty: number; unit: string }>>([]);
   // The line being dragged to a new position.
@@ -481,7 +483,7 @@ const [isRecording, setIsRecording] = useState(false);
       return;
     }
     if (isIn && !stockInInvoice.trim()) {
-      setError('Enter the supplier invoice number.');
+      setError('Enter the receiving report number.');
       return;
     }
     if (!isIn) {
@@ -578,12 +580,14 @@ const [isRecording, setIsRecording] = useState(false);
           body: JSON.stringify({
             reference: stockInInvoice.trim(),
             supplierId: stockInSupplierId ? Number(stockInSupplierId) : null,
+            supplierInvoiceNo: stockInSupplierInvoice.trim(),
             addToExisting,
             lines: pending.map((line) => ({ itemId: line.itemId, qty: line.qty, price: line.price, discount: line.discount })),
           }),
         });
         setSheets((prev) => ({ ...prev, in: [] }));
         setStockInSupplierId('');
+        setStockInSupplierInvoice('');
         setAddToExisting(false);
         setIsConfirmOpen(false);
         setStockInInvoice(await loadSuggestedInvoice('in', stockInSupplierId));
@@ -734,14 +738,14 @@ const [isRecording, setIsRecording] = useState(false);
         {isIn && (
           <div className="stk-sale-fields">
             <label className="stk-sale-field">
-              <span>Supplier invoice no. <em>*</em></span>
+              <span>Receiving report no. <em>*</em></span>
               <input
                 value={stockInInvoice}
                 onChange={(e) => {
                   setStockInInvoice(e.target.value);
                   setAddToExisting(false);
                 }}
-                placeholder="e.g. VIS-INV-0001"
+                placeholder="e.g. RR00000001"
                 maxLength={64}
               />
               {suggestedInvoice && (
@@ -757,10 +761,6 @@ const [isRecording, setIsRecording] = useState(false);
                 onChange={(e) => {
                   const supplier = e.target.value;
                   setStockInSupplierId(supplier);
-                  // The invoice number follows the supplier's own code, unless a number was typed.
-                  void loadSuggestedInvoice('in', supplier).then((invoice) =>
-                    setStockInInvoice((current) => (current === '' || current === suggestedInvoice ? invoice : current)),
-                  );
                 }}
               >
                 <option value="">No supplier</option>
@@ -768,6 +768,15 @@ const [isRecording, setIsRecording] = useState(false);
                   <option key={sup.id} value={sup.id}>{sup.name} ({sup.supplierId})</option>
                 ))}
               </select>
+            </label>
+            <label className="stk-sale-field">
+              <span>Supplier invoice no. <em>optional</em></span>
+              <input
+                value={stockInSupplierInvoice}
+                onChange={(e) => setStockInSupplierInvoice(e.target.value)}
+                placeholder="Number on the supplier's invoice"
+                maxLength={64}
+              />
             </label>
           </div>
         )}

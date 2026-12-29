@@ -470,7 +470,7 @@ export const ItemForm: React.FC<ItemFormProps> = ({
           onChange={handleChange}
           // An existing item keeps its Item ID. Only a new item gets one; a copy is made with Duplicate.
           // Saved items carry a version number; the blank form for a new item does not.
-          disabled={readOnly || idLocked || item?.version !== undefined}
+          disabled
           title={
             idLocked
               ? "Linked to a supplier: the Item ID comes from the supplier code"
