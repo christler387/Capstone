@@ -1089,7 +1089,12 @@ const [isRecording, setIsRecording] = useState(false);
                               aria-label={`Discount on the selling price for ${item?.name ?? line.itemId}, percent`}
                               placeholder="0"
                               value={saleDiscounts[line.itemId] ?? ''}
-                              onChange={(e) => setSaleDiscounts((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
+                              onChange={(e) => {
+                                // A discount cannot pass 100 percent.
+                                const raw = e.target.value;
+                                const capped = raw !== '' && Number(raw) > 100 ? '100' : raw;
+                                setSaleDiscounts((prev) => ({ ...prev, [line.itemId]: capped }));
+                              }}
                             />
                             %
                           </span>

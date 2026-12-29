@@ -7213,7 +7213,8 @@ input[type='date']:focus, select:focus, textarea:focus {
 }
 
 .stk-disc-input {
-  width: 52px;
+  width: 64px;
+  text-align: right;
 }
 
 .stk-net-hint {
