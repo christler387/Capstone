@@ -180,6 +180,15 @@ export const Stock: React.FC<StockProps> = ({
   const [sellPrices, setSellPrices] = useState<Record<string, string>>({});
   // Discount on the selling price, in percent, typed per item.
   const [saleDiscounts, setSaleDiscounts] = useState<Record<string, string>>({});
+  // The item whose selling price box has the cursor; its box shows the digits as typed.
+  const [sellFocus, setSellFocus] = useState<string | null>(null);
+  // Shows a selling price with thousands separators, e.g. 1234.5 becomes 1,234.5.
+  const formatSellInput = (text: string | undefined): string => {
+    if (!text) return '';
+    const [whole, decimals] = text.split('.');
+    const grouped = whole ? Number(whole).toLocaleString('en-US') : '0';
+    return decimals !== undefined ? `${grouped}.${decimals}` : grouped;
+  };
   // The selling price after the item's discount: the list price less its percent.
   const netSellPrice = (itemId: string): number => {
     const list = Number(sellPrices[itemId]) || 0;
@@ -1066,15 +1075,19 @@ const [isRecording, setIsRecording] = useState(false);
                       <>
                         <td className="num" data-label="Selling price">
                           <input
-                            type="number"
-                            min="0"
-                            step="0.01"
+                            type="text"
                             inputMode="decimal"
-                            className="stk-qty stk-price-input"
+                            className="stk-qty stk-price-input stk-sell-input"
                             aria-label={`Selling price for ${item?.name ?? line.itemId}`}
                             placeholder="0.00"
-                            value={sellPrices[line.itemId] ?? ''}
-                            onChange={(e) => setSellPrices((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
+                            value={sellFocus === line.itemId ? (sellPrices[line.itemId] ?? '') : formatSellInput(sellPrices[line.itemId])}
+                            onFocus={() => setSellFocus(line.itemId)}
+                            onBlur={() => setSellFocus(null)}
+                            onChange={(e) => {
+                              // Digits and at most one decimal point, with two decimals. Commas are added when the box is not being typed in.
+                              const raw = e.target.value.replace(/,/g, '');
+                              if (/^\d*\.?\d{0,2}$/.test(raw)) setSellPrices((prev) => ({ ...prev, [line.itemId]: raw }));
+                            }}
                           />
                         </td>
                         <td className="num" data-label="Disc.">

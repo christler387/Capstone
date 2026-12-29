@@ -7205,7 +7205,7 @@ input[type='date']:focus, select:focus, textarea:focus {
 }
 
 .stk-table td[data-label="Selling price"] .stk-price-input {
-  width: 96px;
+  width: 132px;
 }
 
 .stk-table td[data-label="Disc."] {
