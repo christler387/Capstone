@@ -2477,6 +2477,8 @@ async function createStockCardTables() {
   // The supplier's own invoice number, kept with the receiving report. It is unique per supplier.
   await addColumnIfMissing("supplier_invoices", "supplier_invoice_no", "VARCHAR(64) NULL");
   await addIndexIfMissing("supplier_invoices", "uq_supplier_invoice_per_supplier", "supplier_id, supplier_invoice_no", true);
+  // Who processed the receiving report. Typed by the user; it defaults to the signed-in user's name.
+  await addColumnIfMissing("supplier_invoices", "processed_by", "VARCHAR(64) NULL");
 
   // Every change to an item's quantity is written here, in the same transaction as the change.
   // source_id is unique, so the same change can never be recorded twice.
@@ -3555,7 +3557,8 @@ app.get(
               DATE_FORMAT(MIN(m.movement_date), '%Y-%m-%d') AS date_str,
               DATE_FORMAT(MAX(m.created_at), '%Y-%m-%d %H:%i') AS last_str,
               COUNT(*) AS line_count, COALESCE(SUM(m.qty), 0) AS total_qty, MIN(m.created_by) AS recorded_by,
-              COALESCE(MAX(si.total_amount), 0) AS total_amount, MAX(si.supplier_invoice_no) AS supplier_invoice_no
+              COALESCE(MAX(si.total_amount), 0) AS total_amount, MAX(si.supplier_invoice_no) AS supplier_invoice_no,
+              MAX(si.processed_by) AS processed_by
        FROM movements m
        JOIN inventory i ON i.id = m.item_id
        LEFT JOIN suppliers s ON s.id = m.supplier_id
@@ -3577,6 +3580,7 @@ app.get(
         totalQty: Number(r.total_qty) || 0,
         totalAmount: Number(r.total_amount) || 0,
         supplierInvoiceNo: r.supplier_invoice_no || "",
+        processedBy: r.processed_by || "",
         recordedBy: r.recorded_by || "",
       })),
     );
@@ -3601,10 +3605,11 @@ app.get(
        ORDER BY m.created_at, m.id`,
       [reference],
     );
-    const [[supplierInvoice]] = await pool.query("SELECT supplier_invoice_no FROM supplier_invoices WHERE invoice_no=? LIMIT 1", [reference]);
+    const [[supplierInvoice]] = await pool.query("SELECT supplier_invoice_no, processed_by FROM supplier_invoices WHERE invoice_no=? LIMIT 1", [reference]);
     res.json({
       reference,
       supplierInvoiceNo: supplierInvoice?.supplier_invoice_no || "",
+      processedBy: supplierInvoice?.processed_by || "",
       supplier: rows[0]?.supplier_name || "",
       supplierId: rows[0]?.supplier_id ?? null,
       date: rows[0]?.date_str || "",
@@ -4372,8 +4377,9 @@ app.post(
     if (body.supplierId && !supplierId) return res.status(400).json({ error: "Invalid supplier." });
     const addToExisting = body.addToExisting === true;
     const supplierInvoiceNo = cleanText(body.supplierInvoiceNo, 64) || null;
+    const processedBy = cleanText(body.processedBy, 64) || null;
     if (supplierInvoiceNo && !supplierId) {
-      return res.status(400).json({ error: "Choose the supplier to record its invoice number." });
+      return res.status(400).json({ error: "Choose the supplier to record its your ref." });
     }
     const lines = Array.isArray(body.lines) ? body.lines : [];
     if (lines.length === 0) return res.status(400).json({ error: "Add at least one item to the sheet." });
@@ -4427,15 +4433,16 @@ app.post(
         );
         if (clash) {
           await connection.rollback();
-          return res.status(409).json({ error: `Supplier invoice ${supplierInvoiceNo} is already recorded for this supplier on ${clash.invoice_no}.` });
+          return res.status(409).json({ error: `Your ref ${supplierInvoiceNo} is already used by this supplier on ${clash.invoice_no}.` });
         }
       }
       // The invoice row is created once; adding lines to an existing invoice reuses it.
       await connection.query(
-        `INSERT INTO supplier_invoices (invoice_no, supplier_id, supplier_invoice_no, invoice_date, created_by) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO supplier_invoices (invoice_no, supplier_id, supplier_invoice_no, processed_by, invoice_date, created_by) VALUES (?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE supplier_id = COALESCE(supplier_id, VALUES(supplier_id)),
-           supplier_invoice_no = COALESCE(VALUES(supplier_invoice_no), supplier_invoice_no)`,
-        [reference, supplierId, supplierInvoiceNo, date, actor.username],
+           supplier_invoice_no = COALESCE(VALUES(supplier_invoice_no), supplier_invoice_no),
+           processed_by = COALESCE(VALUES(processed_by), processed_by)`,
+        [reference, supplierId, supplierInvoiceNo, processedBy, date, actor.username],
       );
       for (const line of parsed) {
         const [[item]] = await connection.query(

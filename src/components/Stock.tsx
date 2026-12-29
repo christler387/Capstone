@@ -161,6 +161,8 @@ export const Stock: React.FC<StockProps> = ({
   const [stockInSupplierId, setStockInSupplierId] = useState('');
   // The supplier's own invoice number for this receiving report. Optional.
   const [stockInSupplierInvoice, setStockInSupplierInvoice] = useState('');
+  // Who processed the receiving report. Empty means the signed-in user.
+  const [stockInProcessedBy, setStockInProcessedBy] = useState('');
   // Lines already recorded on the invoice number typed above, so the sheet reads as the whole invoice.
   const [invoiceLines, setInvoiceLines] = useState<Array<{ id: string; itemId: string; itemName: string; qty: number; unit: string }>>([]);
   // The line being dragged to a new position.
@@ -483,7 +485,7 @@ const [isRecording, setIsRecording] = useState(false);
       return;
     }
     if (isIn && !stockInInvoice.trim()) {
-      setError('Enter the receiving report number.');
+      setError('Enter our ref, the receiving report number.');
       return;
     }
     if (!isIn) {
@@ -581,6 +583,7 @@ const [isRecording, setIsRecording] = useState(false);
             reference: stockInInvoice.trim(),
             supplierId: stockInSupplierId ? Number(stockInSupplierId) : null,
             supplierInvoiceNo: stockInSupplierInvoice.trim(),
+            processedBy: stockInProcessedBy.trim() || activeUserName,
             addToExisting,
             lines: pending.map((line) => ({ itemId: line.itemId, qty: line.qty, price: line.price, discount: line.discount })),
           }),
@@ -588,6 +591,7 @@ const [isRecording, setIsRecording] = useState(false);
         setSheets((prev) => ({ ...prev, in: [] }));
         setStockInSupplierId('');
         setStockInSupplierInvoice('');
+        setStockInProcessedBy('');
         setAddToExisting(false);
         setIsConfirmOpen(false);
         setStockInInvoice(await loadSuggestedInvoice('in', stockInSupplierId));
@@ -738,7 +742,7 @@ const [isRecording, setIsRecording] = useState(false);
         {isIn && (
           <div className="stk-sale-fields">
             <label className="stk-sale-field">
-              <span>Receiving report no. <em>*</em></span>
+              <span>Our ref <em>*</em></span>
               <input
                 value={stockInInvoice}
                 onChange={(e) => {
@@ -770,11 +774,20 @@ const [isRecording, setIsRecording] = useState(false);
               </select>
             </label>
             <label className="stk-sale-field">
-              <span>Supplier invoice no. <em>optional</em></span>
+              <span>Your ref <em>optional</em></span>
               <input
                 value={stockInSupplierInvoice}
                 onChange={(e) => setStockInSupplierInvoice(e.target.value)}
-                placeholder="Number on the supplier's invoice"
+                placeholder="Type anything, e.g. the supplier's invoice no."
+                maxLength={64}
+              />
+            </label>
+            <label className="stk-sale-field">
+              <span>Processed by <em>optional</em></span>
+              <input
+                value={stockInProcessedBy}
+                onChange={(e) => setStockInProcessedBy(e.target.value)}
+                placeholder={userName || 'Your name'}
                 maxLength={64}
               />
             </label>
