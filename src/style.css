@@ -7195,6 +7195,46 @@ input[type='date']:focus, select:focus, textarea:focus {
 }
 
 
+.stk-sell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.stk-sell-disc {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-muted);
+  font-size: 0.8125rem;
+}
+
+.stk-table td[data-label="Selling price"] {
+  padding-left: 20px;
+}
+
+.stk-table td[data-label="Selling price"] .stk-price-input {
+  width: 96px;
+}
+
+.stk-table td[data-label="Selling price"] .stk-net-hint {
+  margin-top: 0;
+}
+
+.stk-disc-input {
+  width: 52px;
+}
+
+.stk-net-hint {
+  display: block;
+  margin-top: 2px;
+  text-align: right;
+  font-size: 0.75rem;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .inv-cost-sub s {
   color: var(--ink-faint);
   font-variant-numeric: tabular-nums;

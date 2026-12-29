@@ -178,6 +178,14 @@ export const Stock: React.FC<StockProps> = ({
       .catch(() => setSuppliers([]));
   }, []);
   const [sellPrices, setSellPrices] = useState<Record<string, string>>({});
+  // Discount on the selling price, in percent, typed per item.
+  const [saleDiscounts, setSaleDiscounts] = useState<Record<string, string>>({});
+  // The selling price after the item's discount: the list price less its percent.
+  const netSellPrice = (itemId: string): number => {
+    const list = Number(sellPrices[itemId]) || 0;
+    const percent = Math.min(100, Math.max(0, Number(saleDiscounts[itemId]) || 0));
+    return Math.round(list * (1 - percent / 100) * 100) / 100;
+  };
   // One ID per sale, so a retried save cannot record the same sale twice.
   const saleBatchId = useRef<string | null>(null);
   // Prices typed in the Cost column, by item, until they are saved on blur or Enter.
@@ -376,7 +384,7 @@ const [isRecording, setIsRecording] = useState(false);
     const short = !isIn && line.qty > onHand;
     const localCost = item ? getLocalCost(item) : 0;
     const lineTotal = localCost * line.qty;
-    const sellPrice = Number(sellPrices[line.itemId]) || 0;
+    const sellPrice = netSellPrice(line.itemId);
     const saleTotal = sellPrice * line.qty;
     const saleProfit = saleTotal - lineTotal;
     return { line, item, onHand, after, short, localCost, lineTotal, sellPrice, saleTotal, saleProfit };
@@ -526,7 +534,7 @@ const [isRecording, setIsRecording] = useState(false);
           lines: lines.map((line) => ({
             itemId: line.itemId,
             quantity: line.qty,
-            unitPrice: Number(sellPrices[line.itemId]),
+            unitPrice: netSellPrice(line.itemId),
             customerCode: (lineCodes[line.itemId] ?? customerCodes[line.itemId] ?? '').trim() || undefined,
           })),
           customerId: saleCustomer ? Number(saleCustomer) : null,
@@ -545,6 +553,7 @@ const [isRecording, setIsRecording] = useState(false);
       saleBatchId.current = null;
       setSheets((prev) => ({ ...prev, out: [] }));
       setSellPrices({});
+      setSaleDiscounts({});
       void loadSaleNumber(saleDocType);
       setIsConfirmOpen(false);
       setPrintError(null);
@@ -964,7 +973,6 @@ const [isRecording, setIsRecording] = useState(false);
                   );
                 }
                 const { line, item, onHand, after, short, localCost, lineTotal, sellPrice, saleTotal, saleProfit } = entry.row;
-                const discount = Number(item?.discount) || 0;
                 return (
                   <tr
                     key={entry.key}
@@ -1029,9 +1037,7 @@ const [isRecording, setIsRecording] = useState(false);
                               onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                             />
                           ) : (
-                            <span className="inv-cost-main" title={discount > 0 ? `Purchase price ${formatPeso(item.price)} less ${discount}%` : undefined}>
-                              {formatPeso(isIn ? item.price : localCost)}
-                            </span>
+                            <span className="inv-cost-main">{formatPeso(isIn ? item.price : localCost)}</span>
                           )}
                           {isAdmin && isIn && (
                             <input
@@ -1047,18 +1053,7 @@ const [isRecording, setIsRecording] = useState(false);
                             />
                           )}
                           {/* Local cost is shown only on stock out. Stock in shows the purchase price and discount. */}
-                          {!isIn && (
-                            discount > 0 ? (
-                              <span className="inv-cost-sub">
-                                <s>{formatPeso(item.price)}</s>
-                                <span className="inv-discount">−{discount}%</span>
-                              </span>
-                            ) : (
-                              <span className="inv-cost-sub">
-                                <span className="inv-discount is-net">NET</span>
-                              </span>
-                            )
-                          )}
+
                         </div>
                       ) : (
                         '—'
@@ -1069,17 +1064,37 @@ const [isRecording, setIsRecording] = useState(false);
                     ) : (
                       <>
                         <td className="num" data-label="Selling price">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            inputMode="decimal"
-                            className="stk-qty stk-price-input"
-                            aria-label={`Selling price for ${item?.name ?? line.itemId}`}
-                            placeholder="0.00"
-                            value={sellPrices[line.itemId] ?? ''}
-                            onChange={(e) => setSellPrices((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
-                          />
+                          <div className="stk-sell">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              inputMode="decimal"
+                              className="stk-qty stk-price-input"
+                              aria-label={`Selling price for ${item?.name ?? line.itemId}`}
+                              placeholder="0.00"
+                              value={sellPrices[line.itemId] ?? ''}
+                              onChange={(e) => setSellPrices((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
+                            />
+                            <span className="stk-sell-disc">
+                              <input
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.01"
+                                inputMode="decimal"
+                                className="stk-qty stk-disc-input"
+                                aria-label={`Discount on the selling price for ${item?.name ?? line.itemId}, percent`}
+                                placeholder="0"
+                                value={saleDiscounts[line.itemId] ?? ''}
+                                onChange={(e) => setSaleDiscounts((prev) => ({ ...prev, [line.itemId]: e.target.value }))}
+                              />
+                              %
+                            </span>
+                          </div>
+                          {sellPrice > 0 && sellPrice !== (Number(sellPrices[line.itemId]) || 0) && (
+                            <span className="stk-net-hint">Net {formatPeso(sellPrice)}</span>
+                          )}
                         </td>
                         <td className="num inv-total" data-label="Sales">{sellPrice > 0 && line.qty > 0 ? formatPeso(saleTotal) : '—'}</td>
                         <td className={`num ${saleProfit < 0 ? 'stk-loss' : ''}`} data-label="Profit">
