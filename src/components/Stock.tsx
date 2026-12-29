@@ -890,7 +890,7 @@ const [isRecording, setIsRecording] = useState(false);
                 <th scope="col">Item</th>
                 <th scope="col" className="num">On hand</th>
                 <th scope="col" className="num">{isIn ? 'Add' : 'Deduct'}</th>
-                <th scope="col" className="num">Cost</th>
+                <th scope="col" className="num">Local cost</th>
                 {isIn ? (
                   <th scope="col" className="num">Total</th>
                 ) : (
@@ -1029,7 +1029,9 @@ const [isRecording, setIsRecording] = useState(false);
                               onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                             />
                           ) : (
-                            <span className="inv-cost-main">{formatPeso(item.price)}</span>
+                            <span className="inv-cost-main" title={discount > 0 ? `Purchase price ${formatPeso(item.price)} less ${discount}%` : undefined}>
+                              {formatPeso(isIn ? item.price : localCost)}
+                            </span>
                           )}
                           {isAdmin && isIn && (
                             <input
@@ -1046,10 +1048,16 @@ const [isRecording, setIsRecording] = useState(false);
                           )}
                           {/* Local cost is shown only on stock out. Stock in shows the purchase price and discount. */}
                           {!isIn && (
-                            <span className="inv-cost-sub">
-                              Local {formatPeso(localCost)}
-                              {discount > 0 ? <span className="inv-discount">−{discount}%</span> : <span className="inv-discount is-net">NET</span>}
-                            </span>
+                            discount > 0 ? (
+                              <span className="inv-cost-sub">
+                                <s>{formatPeso(item.price)}</s>
+                                <span className="inv-discount">−{discount}%</span>
+                              </span>
+                            ) : (
+                              <span className="inv-cost-sub">
+                                <span className="inv-discount is-net">NET</span>
+                              </span>
+                            )
                           )}
                         </div>
                       ) : (

@@ -7195,6 +7195,11 @@ input[type='date']:focus, select:focus, textarea:focus {
 }
 
 
+.inv-cost-sub s {
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .inv-cost-sub {
   display: inline-flex;
   align-items: center;
